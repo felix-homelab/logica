@@ -35,6 +35,14 @@ pub const SC_TOGGLE: u8 = 0x10;
 pub const SC_NUMBER: u8 = 0x0F;
 /// The free bits of a frame's header.
 pub const USER_BITS: u32 = 0x03FF_FFFF;
+/// The free bits of a data frame that hold its count (`fpga::COUNT_BITS` there). The bit above
+/// says that a design sent the frame; designs of firmware 0.1.0 count in it too.
+pub const COUNT_BITS: u32 = 0x01FF_FFFF;
+
+/// Whether the free bits `user` are those of the data frame after the one with `before`.
+fn follows(before: u32, user: u32) -> bool {
+    (user ^ before.wrapping_add(1)) & COUNT_BITS == 0
+}
 /// The free bits of a describe frame (`fpga::DESCRIBE` in `devices/fnirsi-dla/protocol`): a
 /// capture design that reports itself answers it with its report as a frame of its own.
 pub const DESCRIBE_FRAME: u32 = 3;
@@ -430,7 +438,7 @@ impl Burst {
             return;
         }
         self.last_user = user;
-        if self.before.is_some_and(|before| user != (before + 1) & USER_BITS) {
+        if self.before.is_some_and(|before| !follows(before, user)) {
             self.wrong_counts += 1;
         } else {
             self.good += 1;
@@ -534,7 +542,7 @@ pub fn take<H: Hardware>(hardware: &mut H, config: Config, ask: Ask) -> Tally {
         }
         if what == 0 {
             // The count and the words mean something only in a frame the block took.
-            if before.is_some_and(|before| user != (before + 1) & USER_BITS) {
+            if before.is_some_and(|before| !follows(before, user)) {
                 tally.wrong_counts += 1;
                 what |= WRONG_COUNT;
             }
@@ -941,6 +949,22 @@ pub(crate) mod tests {
         let tally = take(&mut chip, PLAIN, ask(4, 4));
         assert_eq!((tally.arrived, tally.good, tally.wrong_counts), (4, 3, 1));
         assert_eq!((tally.bad_frame, tally.bad_what), (2, WRONG_COUNT));
+    }
+
+    #[test]
+    fn a_count_goes_on_with_the_designs_mark_and_without_it() {
+        use logica_fnirsi_dla_protocol::fpga::{COUNT_BITS as HOSTS, data_frame_bits};
+        assert_eq!(COUNT_BITS, HOSTS);
+        // a design that marks its frames: also where its count goes round
+        for count in [0, 1, 0xFFFF, COUNT_BITS - 1, COUNT_BITS] {
+            assert!(follows(data_frame_bits(count), data_frame_bits(count + 1)), "{count:#x}");
+            assert!(!follows(data_frame_bits(count), data_frame_bits(count + 2)), "{count:#x}");
+        }
+        // a design of firmware 0.1.0, whose count has all 26 bits
+        for count in [0, COUNT_BITS, COUNT_BITS + 1, USER_BITS] {
+            assert!(follows(count, (count + 1) & USER_BITS), "{count:#x}");
+            assert!(!follows(count, count), "{count:#x}");
+        }
     }
 
     #[test]

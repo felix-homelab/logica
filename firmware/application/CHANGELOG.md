@@ -36,6 +36,8 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
   and the analyser says why. Before, it stood still, and Logica said after 3 seconds that the capture
   design had stopped sending. What came before is kept. No analyser has lost a block yet, so this is
   tested on the computer only. (#487)
+- A frame of samples that arrives while the MCU sends a setting can no longer make the FPGA read
+  that setting as a start or a stop. It was never seen on a device. (#492)
 
 ## [0.1.0] - 2026-12-31
 

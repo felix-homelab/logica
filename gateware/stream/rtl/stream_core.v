@@ -596,7 +596,7 @@ module stream_core #(
     wire        sent;
     wire [9:0]  word_index;
     reg  [31:0] word = 32'd0;
-    reg  [25:0] frames = 26'd0;
+    reg  [24:0] frames = 25'd0;
     wire        withdrawn;
 
     // ---- the MCU's frames ----
@@ -737,7 +737,7 @@ module stream_core #(
         .yield(SETTINGS != 0 && mcu_request),
         .withdrawn(withdrawn),
         .start(start_any),
-        .user(start_report ? 26'd3 : frames),
+        .user({1'b1, start_report ? 25'd3 : frames}),   // bit 25: from a design, no command
         .last(start_report ? report_end : 10'd255),
         .idle(idle),
         .index(word_index),
@@ -781,7 +781,7 @@ module stream_core #(
         end else if (sent) begin
             emptied[empty_next] <= !emptied[empty_next];
             empty_next <= !empty_next;
-            frames <= frames + 26'd1;
+            frames <= frames + 25'd1;
         end
 
         restart_back_met <= restart_done;
@@ -831,7 +831,7 @@ module stream_core #(
             else restart_asked <= !restart_asked;
             go_later <= 1'b0;
             owed <= 8'd0;
-            frames <= 26'd0;
+            frames <= 25'd0;
             empty_next <= 1'b0;
             zero <= 1'b1;
             armed <= 1'b1;

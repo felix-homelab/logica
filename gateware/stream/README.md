@@ -89,7 +89,8 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   asked for in the moment the MCU asks gives way, as the research note says the open
   project's design does (`hspi_sender`'s `yield`): it takes its request back and goes after
   the MCU's frame.
-- **The link** is the send design's sender: a header whose 26 free bits hold the count of
+- **The link** is the send design's sender: a header whose 26 free bits hold bit 25, which says
+  that a design sent the frame and no command has (#492), and below it the count of
   frames sent, 256 payload words (one block), the CRC-32. It runs on the clock the MCU's HSPI
   block puts out (120 MHz on D13, only while the block is on) and sends a word in each of
   its periods, **120 MHz**: 480 MB/s raw (`HALF` = 0). The clock goes back to the MCU inverted
