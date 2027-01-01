@@ -141,7 +141,7 @@ module early_tb;
             clocks = 0;
             cut_at = -1;
             active = 1'b1;
-            while (given < 280 && clocks < 60000) give;
+            while (given < 280 && clocks < 12000) give;
             cases = cases + 1;
             if (cut_at < 0) begin
                 lost = lost + 1;
