@@ -1,5 +1,5 @@
 //! The four PWM outputs of Logica's capture design (`docs/packed-stream.md`, "Settings frames"),
-//! set between captures. An output drives its pin, so what this says about one is what the design
+//! set between captures and, with firmware that passes them on, while one runs ([`Live`]). An output drives its pin, so what this says about one is what the design
 //! confirmed: it is on only when the design's status says so, and off only when it says that.
 //!
 //! The firmware switches every output off after 5 s without a command
@@ -17,13 +17,13 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use logica_device::{DeviceError, Output};
+use logica_device::{DeviceError, Output, OutputQueue};
 use logica_fnirsi_dla_protocol::design::features::{OutputCaps, SETTINGS_VERSION};
-use logica_fnirsi_dla_protocol::settings::{OutputSetting, Outputs as Frame};
+use logica_fnirsi_dla_protocol::settings::{OUTPUTS_FRAME, OutputSetting, Outputs as Frame};
 
-use crate::boot::Link;
+use crate::boot::{Beside, Link};
 use crate::capture::{design_status, failed};
 use crate::design::Report;
 use crate::ours::{DESIGN_ANSWERS_WITHIN_MS, DESIGN_ASKS, Firmware};
@@ -34,6 +34,10 @@ const LOWEST_HZ: f64 = 1.0;
 const HIGHEST_HZ: f64 = 20e6;
 /// How often an idle analyser with an output on is spoken to.
 pub const KEEP_EVERY: Duration = Duration::from_secs(1);
+/// How long at least from one change in a running capture to the next: the stream stands still for
+/// about half a millisecond for each, and the analyser's memory has to empty again. What is asked
+/// for meanwhile goes as one change.
+const CHANGE_EVERY: Duration = Duration::from_millis(20);
 const _: () = assert!(KEEP_EVERY.as_millis() * 3 < wire::HOST_SILENT_MS as u128);
 
 /// The outputs of a design with this report, when it has them and takes our settings frames.
@@ -95,6 +99,31 @@ pub struct Outputs {
     shown: [Output; 4],
     unconfirmed: bool,
     nonce: u16,
+    /// The last frame sent into a running capture and what each output does with it, until the
+    /// design is asked for its status when the capture has ended ([`Self::confirm`]).
+    asked: Option<([OutputSetting; 4], [Output; 4])>,
+}
+
+/// A queue for a running capture that refuses what [`Outputs::set`] would.
+pub fn queue(caps: OutputCaps) -> OutputQueue {
+    OutputQueue::new(move |output| {
+        if output.index >= u32::from(caps.outputs) {
+            return Err(no_output(output.index, caps));
+        }
+        setting(output, caps).map(|_| ())
+    })
+}
+
+fn no_output(index: u32, caps: OutputCaps) -> DeviceError {
+    DeviceError::new(format!(
+        "This capture design has outputs 0 to {}; there is no output {index}.",
+        u32::from(caps.outputs) - 1,
+    ))
+}
+
+/// The outputs asked for on in a frame, a bit each.
+fn on_bits(outputs: &[OutputSetting; 4]) -> u8 {
+    (0..4).fold(0u8, |all, k| all | u8::from(outputs[k].on) << k)
 }
 
 impl Outputs {
@@ -107,7 +136,7 @@ impl Outputs {
             frequency_hz: 1_000.0,
             duty_percent: 50.0,
         });
-        Self { caps, wanted: Default::default(), shown, unconfirmed: false, nonce }
+        Self { caps, wanted: Default::default(), shown, unconfirmed: false, nonce, asked: None }
     }
 
     pub fn count(&self) -> u32 {
@@ -120,7 +149,7 @@ impl Outputs {
 
     /// Whether an output is on, or may be.
     pub fn may_be_on(&self) -> bool {
-        self.shown.iter().any(|output| output.enabled)
+        self.asked.is_some() || self.shown.iter().any(|output| output.enabled)
     }
 
     /// Whether the firmware is to be kept from switching the outputs off: never after an off that
@@ -138,11 +167,7 @@ impl Outputs {
     /// output is switched off and the error says whether that was confirmed.
     pub fn set<L: Link>(&mut self, firmware: &mut Firmware<L>, output: Output) -> Result<(), DeviceError> {
         if output.index >= self.count() {
-            return Err(DeviceError::new(format!(
-                "This capture design has outputs 0 to {}; there is no output {}.",
-                self.count() - 1,
-                output.index
-            )));
+            return Err(no_output(output.index, self.caps));
         }
         let at = output.index as usize;
         let new = setting(&output, self.caps)?;
@@ -172,6 +197,12 @@ impl Outputs {
 
     /// Switches every output off, and is an error unless the design confirms it.
     pub fn off<L: Link>(&mut self, firmware: &mut Firmware<L>) -> Result<(), DeviceError> {
+        if let Some((_, asked)) = self.asked.take() {
+            // sent and not confirmed: they may be on
+            for (shown, asked) in self.shown.iter_mut().zip(asked).filter(|(_, asked)| asked.enabled) {
+                *shown = asked;
+            }
+        }
         self.wanted = Default::default();
         let sent = self.send(firmware, self.wanted);
         self.unconfirmed = sent.is_err();
@@ -232,22 +263,106 @@ impl Outputs {
         firmware: &mut Firmware<L>,
         outputs: [OutputSetting; 4],
     ) -> Result<(), DeviceError> {
-        self.nonce = self.nonce.wrapping_add(1).max(1);
-        let nonce = self.nonce;
-        let frame = Frame { outputs, align: false, nonce };
-        let words = frame.words().map_err(|error| DeviceError::new(error.to_string()))?;
-        let on = (0..4).fold(0u8, |all, k| all | u8::from(outputs[k].on) << k);
+        let words = self.frame(outputs)?;
         firmware.hspi_start(HSPI_CFG_TOGGLE, HSPI_AUX_PLAIN).map_err(failed)?;
-        let confirmed = firmware
-            .fpga_outputs(&words)
-            .map_err(failed)
-            .and_then(|_| design_status(firmware, |s| s.outputs == nonce && s.outputs_on == on));
+        let confirmed =
+            firmware.fpga_outputs(&words).map_err(failed).and_then(|_| self.in_force(firmware, &outputs));
         let stopped = firmware.hspi_stop();
-        if confirmed?.is_none() {
-            return Err(DeviceError::new("The capture design did not confirm the outputs."));
-        }
+        confirmed?;
         stopped.map_err(failed)?;
         Ok(())
+    }
+
+    /// The words of a frame with a new nonce.
+    fn frame(&mut self, outputs: [OutputSetting; 4]) -> Result<Vec<u32>, DeviceError> {
+        self.nonce = self.nonce.wrapping_add(1).max(1);
+        let frame = Frame { outputs, align: false, nonce: self.nonce };
+        frame.words().map(Into::into).map_err(|error| DeviceError::new(error.to_string()))
+    }
+
+    /// Asks the design whether the last frame, with these `outputs`, is in force. The HSPI block
+    /// must be on.
+    fn in_force<L: Link>(
+        &self,
+        firmware: &mut Firmware<L>,
+        outputs: &[OutputSetting; 4],
+    ) -> Result<(), DeviceError> {
+        let (nonce, on) = (self.nonce, on_bits(outputs));
+        design_status(firmware, |status| status.outputs == nonce && status.outputs_on == on)?
+            .map(|_| ())
+            .ok_or_else(|| DeviceError::new("The capture design did not confirm the outputs."))
+    }
+
+    /// The command that sets `changes`, in their order, while a capture runs, as one frame. `None`
+    /// when there are none that can be set. Until [`Self::confirm`] an output it switches on may be
+    /// on, and one it switches off is not said to be off.
+    fn change(&mut self, changes: &[Output]) -> Option<Vec<u8>> {
+        let (mut wanted, mut said) = self.asked.unwrap_or((self.wanted, self.shown));
+        let mut any = false;
+        for output in changes.iter().filter(|output| output.index < self.count()) {
+            // the queue has refused what cannot be set
+            let Ok(new) = setting(output, self.caps) else { continue };
+            let at = output.index as usize;
+            (wanted[at], said[at], any) = (new, made(*output, new, self.caps), true);
+        }
+        if !any {
+            return None;
+        }
+        // a frame says all four, so those not on in it are off
+        for (said, wanted) in said.iter_mut().zip(wanted) {
+            said.enabled &= wanted.on;
+        }
+        let command = wire::hspi_send(OUTPUTS_FRAME, &self.frame(wanted).ok()?)?;
+        self.asked = Some((wanted, said));
+        Some(command)
+    }
+
+    /// After a capture, with the HSPI block on: asks the design whether the last change made while
+    /// it ran is in force. When it is not, [`Self::off`] is due.
+    pub fn confirm<L: Link>(&mut self, firmware: &mut Firmware<L>) -> Result<(), DeviceError> {
+        let Some((wanted, said)) = self.asked else {
+            return Ok(());
+        };
+        self.in_force(firmware, &wanted)?;
+        (self.asked, self.wanted, self.shown, self.unconfirmed) = (None, wanted, said, false);
+        Ok(())
+    }
+}
+
+/// The outputs of a capture that runs: what the person changes is sent between two reads of the
+/// stream.
+pub struct Live<'a> {
+    /// `None` when the design or the firmware takes no change then.
+    outputs: Option<(&'a mut Outputs, &'a OutputQueue)>,
+    sent: Option<Instant>,
+}
+
+impl<'a> Live<'a> {
+    pub fn new(outputs: Option<&'a mut Outputs>, queue: Option<&'a OutputQueue>) -> Self {
+        Self { outputs: outputs.zip(queue), sent: None }
+    }
+}
+
+impl Beside for Live<'_> {
+    fn due(&mut self) -> Option<Vec<u8>> {
+        let (outputs, queue) = self.outputs.as_mut()?;
+        if self.sent.is_some_and(|sent| sent.elapsed() < CHANGE_EVERY) {
+            return None;
+        }
+        let command = outputs.change(&queue.take())?;
+        self.sent = Some(Instant::now());
+        Some(command)
+    }
+
+    fn answered(&mut self, reply: &[u8]) -> Result<(), DeviceError> {
+        let why = match wire::parse_hspi_sent(reply) {
+            Ok(sent) if sent.done => return Ok(()),
+            Ok(_) => "The design did not take it.",
+            Err(_) => "The firmware refused it.",
+        };
+        Err(DeviceError::new(format!(
+            "A change of the outputs did not reach the capture design, so the capture has ended. {why}"
+        )))
     }
 }
 

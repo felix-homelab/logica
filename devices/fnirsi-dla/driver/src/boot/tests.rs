@@ -807,6 +807,7 @@ fn a_command_with_a_stream_goes_once_the_streams_reads_wait() {
                 Ok(())
             },
             stream,
+            &mut (),
             &mut |part| {
                 order.borrow_mut().push(part[0]);
                 true
@@ -837,10 +838,16 @@ fn a_refused_command_ends_its_stream_before_it_began() {
     };
     let mut taken = 0;
     let error = link
-        .command_then_stream(&[0x0A, 0xDB], &mut |_| Err(DeviceError::new("refused")), stream, &mut |_| {
-            taken += 1;
-            true
-        })
+        .command_then_stream(
+            &[0x0A, 0xDB],
+            &mut |_| Err(DeviceError::new("refused")),
+            stream,
+            &mut (),
+            &mut |_| {
+                taken += 1;
+                true
+            },
+        )
         .unwrap_err();
     assert_eq!((error.0.as_str(), taken), ("refused", 0));
     assert_eq!(
@@ -861,10 +868,16 @@ fn relayed(usb: crate::recover::tests::Stuck, pieces: usize) -> (Result<bool, St
         when_quiet: None,
     };
     let mut taken = 0;
-    let ended = link.command_then_stream(&crate::ours_wire::describe(), &mut |_| Ok(()), stream, &mut |_| {
-        taken += 1;
-        taken < pieces
-    });
+    let ended = link.command_then_stream(
+        &crate::ours_wire::describe(),
+        &mut |_| Ok(()),
+        stream,
+        &mut (),
+        &mut |_| {
+            taken += 1;
+            taken < pieces
+        },
+    );
     (ended.map_err(|error| error.0), taken, link.transport.cleared)
 }
 
@@ -1100,7 +1113,9 @@ fn a_stream_that_fails_leaves_every_endpoint_ready_and_says_whose_failure_it_was
             link.read_stream(0x81, usize::MAX, 1024, Duration::ZERO, &mut |_| true).unwrap_err().0
         } else {
             // the command that starts it
-            link.command_then_stream(&describe, &mut |_| Ok(()), stream(None), &mut |_| true).unwrap_err().0
+            link.command_then_stream(&describe, &mut |_| Ok(()), stream(None), &mut (), &mut |_| true)
+                .unwrap_err()
+                .0
         };
         assert!(error.contains(&format!("0x{fails:02x}")), "{error}");
         assert_eq!(error.contains("The stream failed after 5120 bytes"), fails == 0x81, "{error}");
@@ -1117,14 +1132,14 @@ fn a_stream_that_fails_leaves_every_endpoint_ready_and_says_whose_failure_it_was
         (Reply::Never, "The analyser did not answer the command."),
     ] {
         let mut link = UsbLink::new(Quiet { reply, ..Quiet::default() });
-        let error = link.stream(None, spoken, &mut |_| true).unwrap_err().0;
+        let error = link.stream(None, spoken, &mut (), &mut |_| true).unwrap_err().0;
         assert!(error.contains(why), "{error}");
         assert_eq!(link.transport.cleared, [0x81, 0x02, 0x82]);
         assert!(link.transport.reads.is_empty(), "nothing is asked for any more");
     }
     // a transport that cannot take the reads back: no command goes, and the stream says why it ended
     let mut link = UsbLink::new(Counting { silent_after: Some(3), ..Counting::default() });
-    let error = link.stream(None, spoken, &mut |_| true).unwrap_err().0;
+    let error = link.stream(None, spoken, &mut (), &mut |_| true).unwrap_err().0;
     assert!(error.contains("after 3072 bytes") && error.contains("cannot be taken back"), "{error}");
 }
 
@@ -1211,7 +1226,7 @@ fn a_quiet_stream_is_sent_its_command_as_rarely_as_asked_and_the_reply_is_not_da
         when_quiet: Some(KeepAlive { command: [0x0A, 0xD3], every }),
     };
     let (mut waits, mut data) = (0, 0);
-    let whole = link.stream(None, stream, &mut |piece| {
+    let whole = link.stream(None, stream, &mut (), &mut |piece| {
         data += piece.len();
         waits += 1;
         waits < 13
@@ -1234,7 +1249,7 @@ fn spoken_to(steps: Vec<Step>) -> Vec<(u8, usize)> {
         when_quiet: Some(KeepAlive { command: [0x0A, 0xD3], every: Duration::from_millis(20) }),
     };
     let mut got = Vec::new();
-    let whole = link.stream(None, stream, &mut |piece| {
+    let whole = link.stream(None, stream, &mut (), &mut |piece| {
         got.extend(piece.first().map(|&first| (first, piece.len())));
         true
     });
@@ -1278,6 +1293,67 @@ fn a_stream_that_begins_while_its_reads_are_taken_back_loses_nothing_and_gets_no
         stream_read(4, 4096),
     ]);
     assert_eq!(got, [(1, 4096), (2, 1024), (3, 3072), (4, 4096)]);
+}
+
+/// One command, due once two pieces of the stream were read, and what it was answered.
+#[derive(Default)]
+struct Once {
+    asked: u32,
+    refused: bool,
+    replies: Vec<Vec<u8>>,
+}
+
+impl Beside for Once {
+    fn due(&mut self) -> Option<Vec<u8>> {
+        self.asked += 1;
+        (self.asked == 2).then(|| vec![0x0A, 0xDC, 7])
+    }
+
+    fn answered(&mut self, reply: &[u8]) -> Result<(), DeviceError> {
+        self.replies.push(reply.to_vec());
+        if self.refused { Err(DeviceError::new("It was refused.")) } else { Ok(()) }
+    }
+}
+
+#[test]
+fn a_command_that_is_due_goes_between_two_reads_and_what_they_had_brought_stays_in_order() {
+    let stream = Stream {
+        endpoint: 0x81,
+        total: 3 * 4096,
+        chunk: 4096,
+        timeout: Duration::from_millis(10),
+        when_quiet: None,
+    };
+    let before = |data: Vec<u8>| {
+        vec![
+            stream_read(1, 4096),
+            STREAM_WAITS,
+            // unlike the command that only keeps the relay, it goes also when the reads brought data
+            Step::TakeBack { endpoint: 0x81, data },
+            Step::BulkOut { endpoint: 0x02, data: vec![0x0A, 0xDC, 7] },
+            Step::BulkIn { endpoint: 0x82, len: 1024, data: vec![0x0A, 0xDC, 1] },
+        ]
+    };
+    for brought in [0, 1024] {
+        let mut steps = before(vec![2; brought]);
+        steps.extend([stream_read(3, 4096 - brought), stream_read(4, 4096)]);
+        let mut link = UsbLink::new(ReplayTransport::new(steps)).with_reads_waiting(2);
+        let (mut once, mut got) = (Once::default(), Vec::new());
+        let whole = link.stream(None, stream, &mut once, &mut |piece| {
+            got.push((piece[0], piece.len()));
+            true
+        });
+        assert_eq!(whole, Ok(true));
+        assert_eq!(once.replies, [[0x0A, 0xDC, 1]]);
+        let all = [(1, 4096), (2, brought), (3, 4096 - brought), (4, 4096)];
+        assert_eq!(got, all.into_iter().filter(|&(_, len)| len > 0).collect::<Vec<_>>());
+        assert!(link.transport.finished() && link.transport.cleared().is_empty(), "the relay runs on");
+    }
+    // a reply that is not good enough ends the stream with its reason
+    let mut link = UsbLink::new(ReplayTransport::new(before(Vec::new()))).with_reads_waiting(2);
+    let mut once = Once { refused: true, ..Once::default() };
+    let error = link.stream(None, stream, &mut once, &mut |_| true).unwrap_err();
+    assert_eq!(error.0, "It was refused.");
 }
 
 #[test]

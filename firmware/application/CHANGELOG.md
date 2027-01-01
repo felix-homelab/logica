@@ -9,6 +9,13 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 ## [Unreleased]
 
+### Added
+
+- The PWM outputs can be changed while a capture runs, once Logica offers it. Until now such a change
+  was refused and had to be made again after the capture. If a change does not reach the FPGA, the
+  capture ends and every output goes off. Tested with a trial image on one DLA-32 Plus, not on a
+  DLA-16 Plus. (#473)
+
 ### Changed
 
 - The DLA-16 Plus's files are named like the DLA-32 Plus's, without `experimental`, and the firmware
@@ -17,6 +24,9 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 ### Fixed
 
+- During a capture the PWM outputs go off 5 seconds after the computer falls silent, as they do
+  without one. With 0.1.0 it took about 7 seconds, for example after Logica had been killed.
+  With a trial image on one DLA-32 Plus it took 5 seconds. (#473)
 - A request that opens or sets up the analyser on USB 3 no longer can meet an answer that is not
   ready yet. Found in a review of the code; not seen on an analyser. (#486)
 - Loading an FPGA design over USB for a trial ends with an error after 8 seconds when the FPGA does not

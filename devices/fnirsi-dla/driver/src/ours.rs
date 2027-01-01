@@ -28,7 +28,7 @@ use std::time::{Duration, SystemTime};
 
 use logica_device::DeviceError;
 
-use crate::boot::{KeepAlive, Link, Stream};
+use crate::boot::{Beside, KeepAlive, Link, Stream};
 use crate::boot_wire;
 use crate::design::{Report, ReportError};
 use crate::ours_wire::{
@@ -294,6 +294,12 @@ impl<L: Link> Firmware<L> {
         self.description.more_capabilities & wire::CAN_GUARD_OUTPUTS != 0
     }
 
+    /// Whether the firmware sends the design an outputs frame while a relay runs
+    /// ([`wire::CAN_SET_OUTPUTS_RELAYING`]).
+    pub fn sets_outputs_relaying(&self) -> bool {
+        self.description.more_capabilities & wire::CAN_SET_OUTPUTS_RELAYING != 0
+    }
+
     /// For the relays that follow: whether one that brings nothing for [`SPEAK_EVERY`] is sent a
     /// command the firmware refuses while it relays (`0xD3`), so that it knows the computer is
     /// there. The stream's reads are taken back while it is on its way (#300). Without it, 5 s of quiet after an outputs frame end the relay
@@ -479,6 +485,7 @@ impl<L: Link> Firmware<L> {
             bursts,
             chunk,
             ANSWER_WITHIN,
+            &mut (),
             &mut |piece| {
                 take(piece);
                 !piece.is_empty()
@@ -512,6 +519,19 @@ impl<L: Link> Firmware<L> {
         quiet: Duration,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, FirmwareError> {
+        self.relay_beside(packets, bursts, per_second, quiet, &mut (), take)
+    }
+
+    /// The same, and what `beside` has is sent while the relay runs.
+    pub fn relay_beside(
+        &mut self,
+        packets: u8,
+        bursts: Option<u32>,
+        per_second: u32,
+        quiet: Duration,
+        beside: &mut dyn Beside,
+        take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<bool, FirmwareError> {
         let burst = usize::from(packets) * wire::STREAM_PACKET;
         let half_second =
             usize::try_from(per_second / 2).unwrap_or(usize::MAX).saturating_mul(wire::STREAM_PACKET);
@@ -522,7 +542,7 @@ impl<L: Link> Firmware<L> {
         } else {
             wire::stream_relay_armed(packets, bursts, self.arm_tenths).to_vec()
         };
-        self.stream_in(&command, packets, bursts, chunk, quiet, take)
+        self.stream_in(&command, packets, bursts, chunk, quiet, beside, take)
     }
 
     fn stream(
@@ -535,7 +555,7 @@ impl<L: Link> Firmware<L> {
         // about a megabyte at a time, in whole bursts
         let burst = usize::from(packets) * wire::STREAM_PACKET;
         let chunk = read_size(burst, 1 << 20);
-        Self::whole(self.stream_in(command, packets, bursts, chunk, ANSWER_WITHIN, &mut |piece| {
+        Self::whole(self.stream_in(command, packets, bursts, chunk, ANSWER_WITHIN, &mut (), &mut |piece| {
             take(piece);
             !piece.is_empty()
         }))
@@ -547,6 +567,7 @@ impl<L: Link> Firmware<L> {
         self.held_up
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn stream_in(
         &mut self,
         command: &[u8],
@@ -554,6 +575,7 @@ impl<L: Link> Firmware<L> {
         bursts: u32,
         chunk: usize,
         quiet: Duration,
+        beside: &mut dyn Beside,
         take: &mut dyn FnMut(&[u8]) -> bool,
     ) -> Result<bool, FirmwareError> {
         let code = command[1];
@@ -616,6 +638,7 @@ impl<L: Link> Firmware<L> {
                 }
             },
             stream,
+            beside,
             take,
         );
         let ended = clock();
@@ -914,6 +937,8 @@ pub(crate) mod tests {
         pub(crate) reached: u8,
         /// Outputs frames the design refuses from now on, as for a damaged one.
         pub(crate) refuses_outputs: u8,
+        /// An outputs frame does not go out at all.
+        pub(crate) keeps_outputs: bool,
         /// Stops it takes until a capture that still runs ends; until then a table is refused.
         pub(crate) running: u8,
         /// Answers from before that the next describe frames get instead of the design's own,
@@ -1032,6 +1057,9 @@ pub(crate) mod tests {
             self.put[usize::from(at)..usize::from(at) + words.len()].copy_from_slice(words);
         }
         fn hspi_send(&mut self, user: u32, words: u16) -> hspi::Sent {
+            if self.keeps_outputs && user == logica_fnirsi_dla_protocol::settings::OUTPUTS_FRAME {
+                return hspi::Sent::default();
+            }
             self.put.resize(256, 0);
             self.sent.push((user, self.put[..usize::from(words)].to_vec()));
             if let Some(status) = &mut self.status {
@@ -1091,6 +1119,8 @@ pub(crate) mod tests {
         pub(crate) installed: bool,
         /// Plays firmware that does not switch the outputs off when the host goes.
         pub(crate) unguarded: bool,
+        /// Plays firmware that passes an outputs frame on while it relays (#470), or does not.
+        pub(crate) sets_relaying: bool,
         /// The streams the firmware was asked for, as it took them.
         pub(crate) streams: Vec<logica_dla_firmware::usb3::StreamTest>,
     }
@@ -1106,6 +1136,7 @@ pub(crate) mod tests {
                 older: false,
                 installed: false,
                 unguarded: false,
+                sets_relaying: false,
                 streams: Vec::new(),
             };
             fake.commands.start(&mut fake.chip);
@@ -1166,6 +1197,10 @@ pub(crate) mod tests {
             let deliver = self.commands.handle(&mut self.chip, command, &mut reply);
             if unguarded && command.get(1) == Some(&wire::DESCRIBE) {
                 reply[12] &= !wire::CAN_GUARD_OUTPUTS;
+            }
+            if command.get(1) == Some(&wire::DESCRIBE) {
+                reply[12] &= !wire::CAN_SET_OUTPUTS_RELAYING;
+                reply[12] |= if self.sets_relaying { wire::CAN_SET_OUTPUTS_RELAYING } else { 0 };
             }
             if before && command.get(1) == Some(&wire::DESCRIBE) {
                 reply[12] &= !(wire::CAN_ASK_DESIGN | wire::CAN_RELAY_SHORT_PATH | wire::CAN_RECORD_FAILURE);

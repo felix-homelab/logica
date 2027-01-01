@@ -182,6 +182,8 @@ pub struct Sent {
     pub ticks: u32,
     /// The frame did not go, and the block was switched off and on again.
     pub reset: bool,
+    /// A frame came in while this one went out, so it may have gone as another kind.
+    pub crossed: bool,
 }
 
 impl Sent {
@@ -692,7 +694,9 @@ pub(crate) mod tests {
                 self.owed -= 1;
                 self.waiting = self.deliver().arrived;
             }
-            Sent { done: true, flags, sc_before: before, sc_after: (before + 1) & 0x0F, ..Sent::default() }
+            let crossed = flags & FLAG_RECEIVED != 0;
+            let sc_after = (before + 1) & 0x0F;
+            Sent { done: true, flags, sc_before: before, sc_after, crossed, ..Sent::default() }
         }
 
         pub fn registers(&self) -> Registers {

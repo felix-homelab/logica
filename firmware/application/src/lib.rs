@@ -85,7 +85,8 @@ pub trait Hardware {
     fn hspi_put(&mut self, at: u16, words: &[u32]);
     /// Sends one frame to the FPGA with these free bits (the low 26) and the first `words`
     /// words of the send buffer (1 to [`hspi::SEND_BUFFER_WORDS`]), and waits until the block
-    /// says it went, at most [`hspi::SEND_WAIT_MS`]. The block is on.
+    /// says it went, at most [`hspi::SEND_WAIT_MS`]. The block is on. It first waits until the
+    /// FPGA sends nothing, at most a millisecond, and says whether a frame came in all the same.
     fn hspi_send(&mut self, user: u32, words: u16) -> hspi::Sent;
     /// The record of a failure of the USB 3 link and what it is made of ([`failure`]).
     fn failures(&mut self) -> &mut failure::Recorder;

@@ -18,7 +18,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, SILENT_MS, Silence};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
-use logica_dla_firmware::commands::{DuringRelay, REPLY_BYTES, during_relay, refuse_relaying};
+use logica_dla_firmware::commands::{
+    DuringRelay, REPLY_BYTES, during_relay, lost_the_relay, refuse_relaying,
+};
 use logica_dla_firmware::events::{
     Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
 };
@@ -550,6 +552,8 @@ pub struct Port {
     stream: Option<Stream>,
     /// A command ended a relay and the design has not been told to stop yet.
     orphaned: bool,
+    /// The last stream was ended because nobody took it, or for "all outputs off".
+    given_up: bool,
     /// The command endpoint and the reply's, and what was armed there.
     command: Aside,
     reply: Aside,
@@ -787,6 +791,7 @@ impl Port {
             partner_left: false,
             stream: None,
             orphaned: false,
+            given_up: false,
             command: Aside::default(),
             reply: Aside::default(),
             looked: now(),
@@ -904,6 +909,7 @@ impl Port {
             None
         };
         UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
+        self.given_up = false;
         self.stream = Some(Stream {
             packets,
             left: (test.bursts != 0 || !test.relay).then_some(test.bursts),
@@ -1271,6 +1277,12 @@ impl Port {
             self.reply.arm(send_reply());
         }
         self.command.arm(take_command(true));
+        if during == Some(DuringRelay::Passes) && answered && lost_the_relay(reply) {
+            // what the relay passed on from here would not be the design's
+            self.stream_moved();
+            self.drop_stream(STREAM_RESET);
+            self.orphaned = true;
+        }
         self.step(Step::Command, code, noticed);
         if answered {
             self.step(
@@ -1347,6 +1359,11 @@ impl Port {
         self.stream.as_ref().map(|stream| stream.number)
     }
 
+    /// Whether the firmware ended the last stream by itself.
+    pub fn gave_up(&self) -> bool {
+        self.given_up
+    }
+
     /// Ends a running stream because the HSPI block is wanted for something else, and halts
     /// the endpoint: a host that is still reading learns that nothing more comes.
     pub fn stop_stream(&mut self) {
@@ -1360,6 +1377,7 @@ impl Port {
             return;
         }
         self.drop_stream(why);
+        self.given_up = true;
         UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | STREAM_STALL);
         tell_host(0x7 | (1 << 6));
     }
