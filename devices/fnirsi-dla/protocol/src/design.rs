@@ -351,10 +351,15 @@ pub fn fast_changes(pattern: bool, calibrated: bool) -> Report {
 }
 
 /// The same of the builds that send blocks of changes only when needed (gateware/fast, "Changes when
-/// needed"): [`fast_changes`] under another name, which says that a start can name the levels.
+/// needed"), version 0.10.0: [`fast_changes`] under another name, which says that a start can name the
+/// levels, and with the rates of [`fast`] that are gap-free only while the signal packs (tag 8): 4
+/// lanes up to 1 GS/s, 8 up to 500 MS/s, 16 up to 250 and 32 up to 125, of the stock's rates (tag 13).
+/// Blocks of changes are what makes most signals fit there (issues #250, #372).
 pub fn fast_needed(pattern: bool, calibrated: bool) -> Report {
     let mut report = fast_changes(pattern, calibrated);
     report.name = if pattern { "fast needed pattern" } else { "fast needed" }.to_string();
+    report.version = [0, 10, 0];
+    report.packs = fast(pattern, calibrated).packs;
     report.features.takes_levels = true;
     report
 }
@@ -365,6 +370,7 @@ pub fn fast_dla16(pattern: bool, calibrated: bool) -> Report {
     let mut report = fast_needed(pattern, calibrated);
     report.name = if pattern { "fast dla16 pattern" } else { "fast dla16" }.to_string();
     report.modes.retain(|mode| mode.lanes <= 16);
+    report.packs.retain(|packs| packs.lanes <= 16);
     report.inputs = 16;
     report.features.model = Some(MODEL_DLA16);
     report

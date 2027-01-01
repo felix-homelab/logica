@@ -69,7 +69,8 @@ const NEEDED: Module = Module {
         "// The report of the builds that send blocks of changes when needed (devices/fnirsi-dla/protocol,",
         "// design::fast_needed; issue #250), written by",
         "// `cargo run -p logica-fnirsi-dla-protocol --example design_report verilog needed`: do not",
-        "// edit. As fast_changes_report.v but for the name.",
+        "// edit. As fast_changes_report.v but for the name, the version and the faster rates that are",
+        "// gap-free only while the signal packs (tag 8).",
     ],
 };
 
@@ -217,7 +218,7 @@ fn main() -> ExitCode {
         },
         _ => {
             eprintln!(
-                "usage: design_report verilog [release|changes|needed] | design_report check <file> <pattern 0|1> <calibrated 0|1>"
+                "usage: design_report verilog [release|changes|needed|dla16] | design_report check <file> <pattern 0|1> <calibrated 0|1>"
             );
             ExitCode::FAILURE
         }

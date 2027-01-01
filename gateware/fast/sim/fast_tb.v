@@ -58,7 +58,8 @@
 // reference decoder still finds a wrong sample.
 //
 // RELEASE = 1 (with MODES = 1, PACKED = 1): the first release's build. Its report is read field by
-// field as the design sends it and must offer the stock analyser's stream rates and no more.
+// field as the design sends it and must offer the stock analyser's stream rates and no more; the build
+// with changes when needed offers the widths' faster rates too, as ones that need a signal that packs.
 //
 // With MODES = 1 the status words after the report are read each time: which settings are in force.
 // Before the first start come a trigger table, outputs, a light frame, a start with a wrong CRC and
@@ -99,7 +100,8 @@
 // With RECOVER = 1 the link must count as keeping up, as behind once the memory filled that far, and
 // as keeping up again after it ran empty. Which blocks then come plain the reference says.
 //
-// SET_LEVELS = 1: the design is built with other levels, and the start names these.
+// SET_LEVELS = 1: the design is built with other levels, and the start names these. PLAIN_FROM may be
+// 1,920 then, changes always, which is what Logica names at the rates above the release's plain ones.
 //
 // SWITCH = 1 (with changes when needed and the stream pattern, instead of the three parts): short captures one after the other in
 // which the link's word turns all the time: by the memory, with a start's levels of one block or of
@@ -129,10 +131,10 @@ module fast_tb;
     parameter RELEASE = 0;
     parameter CHANGES = 0;
     parameter PLAIN_FROM = 1920;
-    localparam NEEDED = CHANGES != 0 && PLAIN_FROM < 1920;
-    localparam PRESSED_LOG = 9, EASED_LOG = 7;          // 512 and 128 words of 16 bytes, 64 a block
+        localparam PRESSED_LOG = 9, EASED_LOG = 7;          // 512 and 128 words of 16 bytes, 64 a block
     localparam PRESSED_FROM = 1 << PRESSED_LOG, EASED_BELOW = 1 << EASED_LOG;
     parameter SET_LEVELS = 0;
+    localparam NEEDED = CHANGES != 0 && (PLAIN_FROM < 1920 || SET_LEVELS != 0);
     parameter SWITCH = 0;
     localparam [31:0] START_TOP = 32'd384 | (SET_LEVELS == 0 ? 32'd0
                                 : PLAIN_FROM / 128 << 14 | PRESSED_LOG << 18 | EASED_LOG << 23);
@@ -368,8 +370,8 @@ module fast_tb;
                            || length != (PATTERN != 0 ? 5 : 3)
                            || PATTERN != 0 && (words[body + 3] !== "tap " || words[body + 4] !== "nret"))
                         fail("the release report does not have the release's name");
-                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, 8'd9, 8'd0})
-                        fail("the release report is not version 0.9.0");
+                    2: if (length != 1 || words[body] !== {8'd0, 8'd0, NEEDED ? 8'd10 : 8'd9, 8'd0})
+                        fail("the release report is not version 0.9.0, or 0.10.0 with changes when needed");
                     3: if (length != 2 || words[body] !== 32'd1_000_000_000 || words[body + 1] !== 32'd1000)
                         fail("the release report does not count in ns down to 1 MS/s");
                     4: begin
@@ -388,7 +390,15 @@ module fast_tb;
                         fail("the release report does not offer any of its inputs");
                     7: if (length != 2 || words[body] !== {30'd0, calibrated, 1'b1} || words[body + 1] !== 32'd512)
                         fail("the release report does not say how the memory is");
-                    8: fail("the release report offers rates that pack");
+                    8: begin
+                        // with changes when needed: 4 lanes to 1 GS/s, 8 to 500 MS/s, 16 to 250, 32 to
+                        // 125, each with the memory and only while the signal packs
+                        if (!NEEDED) fail("the release report offers rates that pack");
+                        if (length != (INPUTS == 16 ? 3 : 4)) fail("the report does not have a faster rate for each width");
+                        for (width = 0; width < length; width = width + 1)
+                            if (words[body + width] !== {16'd1 << width, 8'h09, 8'd4 << width})
+                                fail("a width's faster rate in the report is not twice the plain one's");
+                    end
                     // 16 levels to 255, inputs not captured seen, folded too; 250 words before
                     9: if (length != 2 || words[body] !== {8'd0, 8'h03, 8'd255, 8'd16} || words[body + 1] !== 32'd250)
                         fail("the release report does not say its trigger");
@@ -414,7 +424,7 @@ module fast_tb;
                 at = body + length;
             end
             if (at != words[2] + 3) fail("a field runs past the end of the release report");
-            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12 | 1 << 13 | 1 << 16 | (CHANGES != 0 ? 1 << 14 | 1 << 15 : 0)))
+            if (seen != (1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 7 | 1 << 9 | 1 << 11 | 1 << 12 | 1 << 13 | 1 << 16 | (CHANGES != 0 ? 1 << 14 | 1 << 15 : 0) | (NEEDED ? 1 << 8 : 0)))
                 fail("the release report leaves a field out");
             crc = 32'hFFFF_FFFF;
             for (at = 1; at < words[2] + 3; at = at + 1) crc_word(words[at]);

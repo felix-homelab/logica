@@ -37,5 +37,9 @@ runs=
 for top in "0 4" "1 8" "3 2" "4 0" "5 0"; do
     for signal in walk noise trigger_noise stream; do runs="$runs;needed1024_$signal $top"; done
 done
+# the faster rates of its report
+for top in "3 1" "0 2" "1 4"; do
+    for signal in walk noise trigger_noise stream; do runs="$runs;set1920_$signal $top"; done
+done
 runs="$runs;needed1024_walk 1 25;needed1024_trigger_walk 0 4;needed1024_walk+7 3 2;needed512_stall 0 4"
 CHANGES_RUNS=${CHANGES_RUNS:-${runs#;}} bash gateware/fast/sim/check_changes.sh

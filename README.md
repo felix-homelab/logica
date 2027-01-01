@@ -156,7 +156,8 @@ Logica's own firmware and FPGA design against FNIRSI's on the DLA-32 Plus, in sh
 comparison, with what was and was not measured, is in
 [PERFORMANCE.md](devices/fnirsi-dla/docs/PERFORMANCE.md). Measured on one analyser: side by side on
 2026-12-27 and 29 with an older image of ours, and the released DLA firmware 0.1.0 alone on
-2026-12-30 and 31.
+2026-12-30 and 31. The newest firmware is 0.1.1, with the same FPGA design as 0.1.0; it also takes a
+PWM change during a capture.
 
 | | FNIRSI's (as delivered) | Logica's own (0.1.0) |
 |---|---|---|
@@ -166,7 +167,8 @@ comparison, with what was and was not measured, is in
 | Trigger edge in a stream | samples 1 to 31 in 37 of 40 captures, 3 without it at the start | sample 32 every time |
 | Stop | 0.5 s (Logica's own wait) | 0.04 s at most (older image) |
 | Threshold | -5 to +5 V | -5.1 to +5.1 V |
-| Buffer mode, USB 2, PWM change during a capture | yes | no |
+| Buffer mode, USB 2 | yes | no |
+| PWM change during a capture | yes | yes from 0.1.1, with Logica 0.5.0 or later |
 | DLA-16 Plus | yes (not run with Logica) | supported; the release's own package has not run on that model |
 | Inputs stuck after plugging in | none in 8 of 8 | none in 10 of 10; a wire above about 2 V can still do it ([#449](https://github.com/felix-homelab/logica/issues/449)) |
 
