@@ -18,7 +18,7 @@ Details are in the document each branch names.
 Logica
 │
 ├── [x] Releases
-│   ├── [x] Logica 0.4.0 (2026-12-30); CHANGELOG.md has each release
+│   ├── [x] Logica 0.5.0 (2027-01-01); CHANGELOG.md has each release
 │   ├── [x] DLA bootloader 0.1.1 (2026-12-27), one image for both models
 │   └── [x] DLA firmware 0.1.0 (2026-12-31, signed tag dla-firmware-v0.1.0): one MCU
 │           firmware, and an FPGA design and so a package for each model
