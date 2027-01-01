@@ -11,7 +11,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 - A capture that failed says each thing once: why, then that what was captured is kept, only when
   something is, then the technical detail. Before, an unplugged analyser was reported with that
-  sentence twice and the detail between them. (#PR)
+  sentence twice and the detail between them. (#505)
 
 ## [0.5.0] - 2027-01-01
 
