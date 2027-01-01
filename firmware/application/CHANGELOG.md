@@ -24,6 +24,9 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 ### Fixed
 
+- A trigger on a busy signal no longer shows an earlier match of its condition before the trigger
+  mark. A trigger right after the capture starts now has fewer than 32 samples before it. Not yet
+  checked on a device. (#498)
 - During a capture the PWM outputs go off 5 seconds after the computer falls silent, as they do
   without one. With 0.1.0 it took about 7 seconds, for example after Logica had been killed.
   With a trial image on one DLA-32 Plus it took 5 seconds. (#473)

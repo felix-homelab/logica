@@ -116,7 +116,11 @@ fn a_design_that_does_not_take_the_table_gives_an_error_and_no_capture() {
 /// The blocks of a triggered capture: 250 words of `width` before the trigger's sample, then
 /// `after` samples; `value` gives the stream sample at an index.
 fn triggered(width: Width, after: u64, value: impl Fn(u64) -> u32) -> Vec<Packed> {
-    let before = 250 * u64::from(32 / width.bits());
+    triggered_at(width, 250 * u64::from(32 / width.bits()), after, value)
+}
+
+/// As [`triggered`], with `before` samples of the stream before the trigger's.
+fn triggered_at(width: Width, before: u64, after: u64, value: impl Fn(u64) -> u32) -> Vec<Packed> {
     let mut blocks = Vec::new();
     let mut encoder = Encoder::new(width);
     for index in 0..before {
@@ -166,6 +170,23 @@ fn a_capture_of_100_samples_holds_32_from_before_its_trigger() {
     // fewer samples than are kept: the trigger's is still the last
     let sink = capture(&triggered(Width::W4, 500, square), vec![9], 100e6, 10);
     assert_eq!((sink.trigger, sink.end), (Some(9), 10));
+}
+
+#[test]
+fn a_trigger_within_the_first_samples_looked_at_has_fewer_before_it() {
+    // The design looks from 32 samples before it holds 250 words (2,000 samples here), and block 0
+    // holds the words there are. The capture then keeps from the same sample on as ever.
+    for (before, mark) in [(1_968, 0), (1_984, 16), (2_000, 32)] {
+        let blocks = triggered_at(Width::W4, before, 500, square);
+        let sink = capture(&blocks, vec![9], 100e6, 100);
+        assert_eq!((sink.trigger, sink.end), (Some(mark), 100), "{before}");
+        for at in 0..100 {
+            assert_eq!(sink.level(0, at), square(1_968 + at) == 1, "{before} at {at}");
+        }
+        // also when block 0 is lost: the trigger's block places it
+        let sink = capture(&blocks[1..], vec![9], 100e6, 100);
+        assert_eq!(sink.trigger, Some(mark), "{before}");
+    }
 }
 
 #[test]

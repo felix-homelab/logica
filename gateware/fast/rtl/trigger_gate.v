@@ -21,6 +21,9 @@
 // clock, as many as can come, so it never overflows, and what is too much is dropped by the packer,
 // which says so.
 //
+// A trigger that fires before BEFORE words have come has fewer before it: the capture then begins
+// with its first word.
+//
 // A word goes out when the one after it has come, since it may hold bits of both. When `active`
 // falls, what the ring still holds is dropped: samples from after the last one handed on, never one
 // from the middle. If the trigger has not fired the packer has had no word, and the capture is its
@@ -29,7 +32,9 @@
 `default_nettype none
 
 module trigger_gate #(
-    parameter [10:0] BEFORE = 11'd250   // the words before the trigger's: a plain block's
+    parameter [10:0] BEFORE = 11'd250,  // the words before the trigger's: a plain block's
+    // the samples the driver keeps before the trigger's (its KEPT_BEFORE_TRIGGER)
+    parameter [12:0] KEPT = 13'd32
 ) (
     input  wire        clk,
     input  wire        active,          // the capture runs
@@ -39,6 +44,8 @@ module trigger_gate #(
     input  wire [31:0] word,
     input  wire        fired,           // the trigger's: high until `active` falls
     input  wire [15:0] fired_at,        // the sample's number, its low 16 bits
+    // the trigger's: the first sample it looks at, set while `active` is low (below)
+    output reg  [12:0] look_from = 13'd0,
     // the packer's
     output reg         out_active = 1'b0,
     output reg         out_valid = 1'b0,
@@ -46,11 +53,24 @@ module trigger_gate #(
     output reg         out_cut = 1'b0
 );
 
+    // ---- where the trigger begins to look ----
+    // The driver keeps KEPT samples before the trigger's: from BEFORE words into the capture on,
+    // those are the KEPT before that place. Looking from the first of them, no match is shown
+    // before the one it fired on. A trigger before BEFORE words has fewer words before it (below)
+    // and the driver shows from the same sample on (issue #491).
+    always @(posedge clk)
+        if (!active) look_from <= ({2'd0, BEFORE} << (3'd5 - sample_bits)) - KEPT;
+
     // ---- the ring ----
     reg  [31:0] ring [0:1023];
     reg  [10:0] write_at = 11'd0;       // the number of the next word, modulo 2,048
     reg  [10:0] read_at = 11'd0;
     wire        taken = word_valid && active;
+    reg         lapped = 1'b0;          // the words' numbers have come round, past 2,047
+    always @(posedge clk) begin
+        if (!active) lapped <= 1'b0;
+        else if (word_valid && write_at == 11'h7ff) lapped <= 1'b1;
+    end
     always @(posedge clk) begin
         if (taken) ring[write_at[9:0]] <= word;
         if (!active) write_at <= 11'd0;
@@ -71,6 +91,10 @@ module trigger_gate #(
     end
 
     // ---- reading ----
+    // from BEFORE words before the trigger's, or from the capture's first word when it has fewer
+    wire [11:0] back = {1'b0, bit_at[15:5]} - {1'b0, BEFORE};
+    wire        early = !lapped && back[11];
+    reg  [7:0]  ahead = BEFORE[7:0];    // the words handed on before the trigger's
     wire [10:0] waiting = write_at - read_at;
     reg         crowded = 1'b0;         // CROWDED: 768 words or more
     reg  [3:0]  beat = 4'd0;
@@ -82,7 +106,8 @@ module trigger_gate #(
         beat <= beat + 4'd1;
         entry <= ring[read_at[9:0]];
         entry_here <= active && read;
-        if (!open) read_at <= bit_at[15:5] - BEFORE;
+        if (!open) ahead <= early ? bit_at[12:5] : BEFORE[7:0];
+        if (!open) read_at <= early ? 11'd0 : back[10:0];
         else if (read) read_at <= read_at + 11'd1;
     end
 
@@ -108,13 +133,13 @@ module trigger_gate #(
 
         out_word <= shift[0] ? nearly[32:1] : nearly[31:0];
         out_valid <= part_here && (active || !gated);
-        out_cut <= active && gated && part_here && given == BEFORE[7:0] && !past;
+        out_cut <= active && gated && part_here && given == ahead && !past;
         if (!active) begin
             given <= 8'd0;
             past <= 1'b0;
         end else if (gated && part_here && !past) begin
             given <= given + 8'd1;
-            past <= given == BEFORE[7:0];
+            past <= given == ahead;
         end
         {out_active, active_on} <= {active_on, active};
     end

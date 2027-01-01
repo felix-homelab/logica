@@ -83,7 +83,9 @@
 //
 // With TAKES[0] = 1 (the release's builds) a start whose word 11 has bit 0 set waits for the
 // trigger (rtl/fast_trigger.v, rtl/trigger_gate.v; README.md, "The trigger in the design"): its
-// first block is the 250 words before the trigger's sample, its second begins with that one.
+// first block is the 250 words before the trigger's sample, its second begins with that one. The
+// trigger looks from the first of the 32 samples the driver keeps before that place (the gate's
+// `look_from`); when it fires sooner than 250 words in, the first block holds the words there are.
 //
 // How the two sides of the FIFO meet: the core's `run` crosses to the word clock through two
 // registers and is the lanes' `active`; that crosses back the same way. The core counts the
@@ -254,7 +256,7 @@ module fast_design #(
             reg          gated = 1'b0;
             reg          table_here = 1'b0;
             reg  [2:0]   sample_bits = 3'd3;    // log2 of the bits a kept sample has in a word
-            reg  [12:0]  from = 13'd1000;       // 250 words of samples
+            wire [12:0]  from;                  // where the trigger begins to look (the gate's)
             reg  [1:0]   restart_met = 2'b00;
             wire         fired;
             wire [15:0]  fired_at;
@@ -266,12 +268,12 @@ module fast_design #(
                     gated <= start_waits;
                     table_here <= table_given;
                     case (mode_word)
-                        3'd0: begin sample_bits <= 3'd3; from <= 13'd1000; end
-                        3'd1: begin sample_bits <= 3'd4; from <= 13'd500; end
-                        3'd2: begin sample_bits <= 3'd5; from <= 13'd250; end
-                        3'd3: begin sample_bits <= 3'd2; from <= 13'd2000; end
-                        3'd4: begin sample_bits <= 3'd1; from <= 13'd4000; end
-                        default: begin sample_bits <= 3'd0; from <= 13'd8000; end
+                        3'd0: sample_bits <= 3'd3;
+                        3'd1: sample_bits <= 3'd4;
+                        3'd2: sample_bits <= 3'd5;
+                        3'd3: sample_bits <= 3'd2;
+                        3'd4: sample_bits <= 3'd1;
+                        default: sample_bits <= 3'd0;
                     endcase
                 end
                 restart_met <= {restart_met[0], restart};
@@ -290,7 +292,7 @@ module fast_design #(
             trigger_gate gate (
                 .clk(clk_word), .active(active), .gated(gated), .sample_bits(sample_bits),
                 .word_valid(word_valid), .word(word), .fired(fired), .fired_at(fired_at),
-                .out_active(gate_active), .out_valid(gate_valid), .out_word(gate_word),
+                .look_from(from), .out_active(gate_active), .out_valid(gate_valid), .out_word(gate_word),
                 .out_cut(gate_cut));
             assign trigger_state = state;
             assign trigger_level = level_gray;

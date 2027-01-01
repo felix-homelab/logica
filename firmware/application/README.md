@@ -592,7 +592,8 @@ with 2 channels.
 - **The extra pulses** come with the other wires' edges and grow with the number of wires that switch: none with
   4 at once. Whether the wires, the test board or the analyser's input circuit cause them is open.
 - **On a busy signal the trigger is not always the first match:** an earlier one can lie in the 32 samples
-  before it (seen in 8 captures). Why was not looked into.
+  before it (seen in 8 captures). The cause is where the design of this package begins to look
+  ([gateware/fast](../../gateware/fast/README.md#the-trigger), #491); a later design begins earlier.
 - **Not run:** a power cut while the MCU firmware or the record is written, or during a start; cold starts on
   another port or after 10 minutes without power; another computer. The PWM outputs ran later (below).
 
