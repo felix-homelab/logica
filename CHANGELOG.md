@@ -38,9 +38,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
-- When a block of samples arrives damaged inside a DLA that runs Logica's firmware 0.1.1 or later, the
-  error says so, instead of "the capture design stopped sending". A capture whose USB stream fails also
-  keeps the last samples that had already arrived. (#487)
+- When a block of samples arrives damaged inside a DLA that runs a version of Logica's firmware after
+  0.1.0, the error says so, instead of "the capture design stopped sending". A capture whose USB stream
+  fails also keeps the last samples that had already arrived. (#487)
 
 ## [0.4.0] - 2026-12-30
 
