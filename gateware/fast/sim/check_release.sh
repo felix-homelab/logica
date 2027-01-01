@@ -169,7 +169,7 @@ fault "the status forgets a stopped trigger" $rtl/fast_design.v "else if (active
 fault "the status keeps the last capture's trigger" $rtl/fast_design.v "else if (active || restart_met[1])" "else if (1'b0)" \
     "trigger_stream 0 4" "the status does not say how far the trigger is"
 fault "a 16 channel trigger as at 8" $rtl/fast_design.v "sample_bits <= 3'd4" "sample_bits <= 3'd3" "trigger_stream 1 8" ""
-fault "the trigger too early for the words before it" $rtl/fast_design.v "from <= 13'd1000" "from <= 13'd100" \
+fault "the trigger too early for the words before it" $rtl/trigger_gate.v "sample_bits)) - KEPT;" "sample_bits)) - KEPT - 13'd868;" \
     "trigger_walk 0 4" ""
 fault "the outputs held low" $rtl/fast_design.v ".pwm_out(pwm_out));" ".pwm_out()); assign pwm_out = 4'b0000;" "walk 2 20" \
     "a signal output did not begin"
