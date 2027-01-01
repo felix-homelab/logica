@@ -394,7 +394,17 @@ impl<T: Transport> UsbLink<T> {
                         }
                         continue;
                     }
-                    Err(error) => break Err(broke(self, got, error)),
+                    Err(error) => {
+                        // the analyser ends a stream by halting its endpoint: what this read had
+                        // brought by then is the stream's last part
+                        let ours = self.transport.failed_endpoint().is_none_or(|failed| failed == endpoint);
+                        let last = if ours { self.transport.take_failed() } else { Vec::new() };
+                        got += last.len();
+                        if !last.is_empty() && !take(&last) {
+                            break Ok(false);
+                        }
+                        break Err(broke(self, got, error));
+                    }
                 },
             };
             silent = Duration::ZERO;

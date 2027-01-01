@@ -12,6 +12,7 @@
 //! device").
 
 use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use logica_dla_bootloader::layout::FACTORY;
 use logica_dla_bootloader::usb::BULK_BYTES;
@@ -652,6 +653,10 @@ const HSPI_BURST_CFG: Reg<u16> = Reg::at(HSPI + 0x1C);
 const HSPI_UDF: [Reg<u32>; 2] = [Reg::at(HSPI + 0x20), Reg::at(HSPI + 0x24)];
 const HSPI_INT_FLAG: Reg<u8> = Reg::at(HSPI + 0x28);
 const HSPI_RTX_STATUS: Reg<u8> = Reg::at(HSPI + 0x29);
+/// The receive sequence register after a damaged frame whose flag was cleared before the relay looked
+/// ([`relay::trouble`]), with [`UNSEEN`]; 0 for none.
+static DAMAGED_UNSEEN: AtomicU32 = AtomicU32::new(0);
+const UNSEEN: u32 = 1 << 8;
 const HSPI_TX_SC: Reg<u8> = Reg::at(HSPI + 0x2A);
 const HSPI_RX_SC: Reg<u8> = Reg::at(HSPI + 0x2B);
 /// `R8_HSPI_CTRL`: the block on, and its DMA.
@@ -666,6 +671,8 @@ const HSPI_BUFFERS: [u32; 2] = [0x2002_8000, 0x2002_9040];
 /// The data lines, `HD0` to `HD31`, at the chip's pins (`pinout.md`, "The MCU's pins").
 const PA_HSPI_DATA: u32 = 0x3F | (1 << 16) | (1 << 17) | (1 << 20) | (1 << 22);
 const PB_HSPI_DATA: u32 = 0x003F_FFFF;
+/// `HRVLD` and `HRACT`: the FPGA sends, or asks to.
+const PA_HSPI_INCOMING: u32 = (1 << 6) | (1 << 18);
 /// The credit line: a change of its level asks the send design for one frame.
 const PB_CREDIT: u32 = 1 << 23;
 
@@ -729,6 +736,12 @@ fn hspi_registers() -> Registers {
 // The casts keep the bits the register has; the caller has cleaned the value to those.
 #[allow(clippy::cast_possible_truncation)]
 fn hspi_write(register: Register, value: u32) {
+    // a frame to the FPGA clears the flags beside a relay, which has to hear of a damaged frame
+    if register == Register::IntFlag
+        && let Some(sequence) = relay::damaged(HSPI_INT_FLAG.read() & value as u8)
+    {
+        DAMAGED_UNSEEN.store(UNSEEN | u32::from(sequence), Relaxed);
+    }
     let at = HSPI + usize::from(register.offset());
     match register {
         Register::RxLen0 | Register::RxLen1 => Reg::<u16>::at(at).write(value as u16),
@@ -814,8 +827,6 @@ const HSPI_DMA_LEN: [Reg<u16>; 2] = [Reg::at(HSPI + 0x14), Reg::at(HSPI + 0x18)]
 /// `R8_HSPI_CTRL`: send one frame; the block clears it.
 const HSPI_SEND_NOW: u8 = 0x04;
 
-/// `HRVLD` and `HRACT`: the FPGA sends, or asks to.
-const PA_HSPI_INCOMING: u32 = (1 << 6) | (1 << 18);
 /// Both have to be low for so long before a frame goes out. The block writes the user field of a
 /// frame that came only after they went low (`hspi-research.md`, section 3.1).
 const QUIET_TICKS: u32 = TICKS_PER_MS / 2_000;
@@ -891,11 +902,25 @@ fn hspi_buffer(buffer: u8, offset: u16, into: &mut [u8]) {
 /// What the stream endpoint's relay (`usb3_block`) does with the HSPI block. The block has
 /// been switched on by a command, with the two buffers in turn.
 pub mod relay {
+    use logica_dla_firmware::doubt::Rest;
     use logica_dla_firmware::hspi::{FLAG_OVERFLOW, FLAG_RECEIVED, STATUS_CRC, STATUS_NUMBER};
 
     use super::{
-        HSPI_BUFFERS, HSPI_INT_FLAG, HSPI_RTX_STATUS, HSPI_RX_ADDR, HSPI_RX_SC, PB_CREDIT, PB_OUT, PB_PIN,
+        DAMAGED_UNSEEN, HSPI_BUFFERS, HSPI_INT_FLAG, HSPI_RTX_STATUS, HSPI_RX_ADDR, HSPI_RX_SC,
+        PA_HSPI_INCOMING, PA_PIN, PB_CREDIT, PB_OUT, PB_PIN, Relaxed,
     };
+
+    /// What the block reported since the last look.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Trouble {
+        None,
+        /// A FIFO overflowed. A frame that suffered from it is damaged as well.
+        Overflow,
+        /// The block reported a frame with a wrong CRC or number, which it does not count. Whether
+        /// the frame is lost is still to be seen ([`logica_dla_firmware::doubt`]).
+        /// Holds the receive sequence register after it.
+        Damaged(u8),
+    }
 
     /// The receive sequence register: the number of the next good frame (low 4 bits) and the
     /// buffer it goes to (`SC_TOGGLE`).
@@ -912,18 +937,45 @@ pub mod relay {
 
     /// Whether a frame came with a wrong CRC or number, or a FIFO overflowed, since the last
     /// look; the flags are cleared. Frames that come close together share one flag, so this
-    /// can miss a bad frame: the host finds it by the blocks.
+    /// can miss a bad frame; the one after it has a wrong number then.
     #[inline(always)]
-    pub fn trouble() -> bool {
+    pub fn trouble() -> Trouble {
+        let unseen = DAMAGED_UNSEEN.load(Relaxed);
+        if unseen != 0 {
+            DAMAGED_UNSEEN.store(0, Relaxed);
+            return Trouble::Damaged(unseen.to_le_bytes()[0]);
+        }
         let flags = HSPI_INT_FLAG.read();
         if flags == 0 {
-            return false;
+            return Trouble::None;
         }
-        let status = HSPI_RTX_STATUS.read();
+        let damaged = damaged(flags);
         // a flag is cleared by writing 1 to it
         HSPI_INT_FLAG.write(flags & 0x0F);
-        flags & FLAG_OVERFLOW != 0
-            || (flags & FLAG_RECEIVED != 0 && status & (STATUS_CRC | STATUS_NUMBER) != 0)
+        if let Some(sequence) = damaged {
+            Trouble::Damaged(sequence)
+        } else if flags & FLAG_OVERFLOW != 0 {
+            Trouble::Overflow
+        } else {
+            Trouble::None
+        }
+    }
+
+    /// The receive sequence register when these flags stand for a frame with a wrong CRC or number. It is
+    /// read last, so that every good frame it counts later came after this one.
+    #[inline(always)]
+    pub fn damaged(flags: u8) -> Option<u8> {
+        if flags & FLAG_RECEIVED == 0 {
+            return None;
+        }
+        let status = HSPI_RTX_STATUS.read();
+        (status & (STATUS_CRC | STATUS_NUMBER) != 0).then(sequence)
+    }
+
+    /// What the link shows now, beside the receive sequence register.
+    pub fn rest() -> Rest {
+        let status = HSPI_RTX_STATUS.read();
+        Rest { quiet: PA_PIN.read() & PA_HSPI_INCOMING == 0, status }
     }
 
     /// One credit: the FPGA may send one more frame.

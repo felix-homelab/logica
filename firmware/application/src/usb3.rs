@@ -97,6 +97,14 @@ pub const STREAM_TROUBLE: u8 = 0x7B;
 /// After a relay's end, in place of the time: how often a burst could have gone and its
 /// frames had not all come yet.
 pub const STREAM_STARVED: u8 = 0x7C;
+/// After a relay's end, in place of the time: how often the buffer the HSPI block was at did not fit
+/// its receive number and that went away by itself, out of how many looks, one a millisecond or less.
+/// And, when there was one, the first such value of the receive sequence register, with the value that
+/// came next in the upper byte. The kinds are bits of the link's flag register that
+/// mean nothing.
+pub const BUFFERS_GONE: u8 = 0x1D;
+pub const BUFFERS_LOOKS: u8 = 0x1E;
+pub const BUFFERS_FIRST: u8 = 0x1F;
 /// After a stream's end, in place of the time and only when there were any: how often another
 /// endpoint's event came while one was being acknowledged, and how often an endpoint's packets
 /// had gone without an event, which was then handled without it ([`crate::events`]).

@@ -12,7 +12,7 @@ mod cpu;
 
 use std::process::ExitCode;
 
-use chip::{CYCLES_PER_US, Chip, IMAGE, Seen, Setup, Silent};
+use chip::{BURST_PACKETS, CYCLES_PER_US, Chip, IMAGE, MovesFirst, Seen, Setup, Silent};
 use cpu::Cpu;
 
 /// Frames at 400 MB/s, as fast as the link from the FPGA gives them, and at 256 MB/s.
@@ -56,6 +56,9 @@ enum Holds {
     GoesOff,
     /// They stay on, and the relay goes on.
     StaysOn,
+    /// The relay ends with a halted endpoint after the whole bursts from before the damaged frame,
+    /// and describe says why.
+    Damaged,
     /// It answers, and has driven no pin of the board.
     Dark,
 }
@@ -74,16 +77,21 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         deaf: false,
         both_ask: None,
         silent: None,
+        damaged: None,
+        again: None,
+        turns: false,
+        moves_first: None,
         bursts: 4000,
         model: DLA32,
     };
+    let slow = Setup { frame_cycles: SLOW_FRAMES, ..relay };
     let stream = Setup { relay: false, event_cycles: 1330, ..relay };
     vec![
         ("relay", relay, Holds::ShortPath),
         ("relay, no link flags", Setup { flag_after: None, ..relay }, Holds::ShortPath),
         ("relay, early link flags", Setup { flag_after: Some(300), ..relay }, Holds::ShortPath),
         // its frames limit it: the short path is for bursts whose frames have come
-        ("relay, frames at 256 MB/s", Setup { frame_cycles: SLOW_FRAMES, ..relay }, Holds::Rate(250.0)),
+        ("relay, frames at 256 MB/s", slow, Holds::Rate(250.0)),
         ("relay beside commands", Setup { ask_every: Some(7), ..relay }, Holds::Ends),
         // as the driver sets them, and with blocks that come in while the frame goes out
         (
@@ -128,6 +136,34 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         ),
         ("test stream", stream, Holds::ShortPath),
         ("test stream beside commands", Setup { ask_every: Some(7), ..stream }, Holds::Ends),
+        // one that comes damaged as the first, the last and in the middle of a burst
+        ("relay, its first frame damaged", Setup { damaged: Some(0), ..relay }, Holds::Damaged),
+        ("relay, frame 4,003 damaged", Setup { damaged: Some(4003), ..relay }, Holds::Damaged),
+        ("relay, frame 4,005 damaged", Setup { damaged: Some(4005), turns: true, ..slow }, Holds::Damaged),
+        // one that is reported as damaged and then comes ends nothing
+        ("relay, every 50th frame reported and sent again", Setup { again: Some(50), ..slow }, Holds::Ends),
+        (
+            "relay, one sent again to the wrong buffer, and then none",
+            Setup { again: Some(4007), turns: true, ..relay },
+            Holds::Damaged,
+        ),
+        // a value of the receive sequence register that is there for a moment only ends nothing: through
+        // most of each frame, and for longer than two reads of it
+        (
+            "relay, the buffer moves 2.3 µs before the number",
+            Setup { moves_first: Some(MovesFirst::Buffer(280)), ..relay },
+            Holds::Ends,
+        ),
+        (
+            "relay, the buffer moves 1.3 µs before the number",
+            Setup { moves_first: Some(MovesFirst::Buffer(150)), ..slow },
+            Holds::Rate(250.0),
+        ),
+        (
+            "relay, the number moves 1.3 µs before the buffer",
+            Setup { moves_first: Some(MovesFirst::Number(150)), ..slow },
+            Holds::Rate(250.0),
+        ),
         ("relay on a DLA-16 Plus", Setup { model: DLA16, ..relay }, Holds::ShortPath),
         ("an unknown model", Setup { model: [0x12, 0x34], bursts: 0, ..relay }, Holds::Dark),
         ("a factory block never written", Setup { model: [0xFF, 0xFF], bursts: 0, ..relay }, Holds::Dark),
@@ -185,9 +221,17 @@ fn fault(seen: &Seen, setup: &Setup, holds: &Holds) -> Option<String> {
     if seen.answered + 1 < seen.asked {
         return Some(format!("{} commands got {} replies", seen.asked, seen.answered));
     }
+    let lost = setup.damaged.or(setup.again.filter(|_| setup.turns).map(|every| every - 1));
+    let whole = lost.map(|frame| frame - frame % u64::from(BURST_PACKETS));
+    if seen.halted_after != whole {
+        return Some(format!("the endpoint was halted after {:?} packets, not {whole:?}", seen.halted_after));
+    }
     match *holds {
         Holds::ShortPath if seen.within(SHORT_QUARTERS) < LEAST_SHARE => {
             Some(format!("fewer than {:.0} % of the bursts took the short path", LEAST_SHARE * 100.0))
+        }
+        Holds::Damaged if seen.why != 1 => {
+            Some("describe does not say that a frame came damaged".to_string())
         }
         Holds::Dark if seen.drove => Some("it drove a pin of a board it does not know".to_string()),
         // the check above means something only if a known model shows the opposite
@@ -247,6 +291,8 @@ fn main() -> ExitCode {
                 let longest = seen.longest as f64 / CYCLES_PER_US as f64;
                 if matches!(holds, Holds::Dark) {
                     println!("{name}: {} commands answered", seen.replies);
+                } else if let Some(taken) = seen.halted_after {
+                    println!("{name}: ended after {taken} packets");
                 } else {
                     println!(
                         "{name}: {:.0} MB/s, {:.1} % on the short path, {longest:.1} µs without a look at most",
@@ -265,7 +311,10 @@ fn main() -> ExitCode {
                 }
                 fault(&seen, &setup, &holds)
             }
-            Err(why) => Some(why),
+            Err(why) => {
+                println!("{name}:");
+                Some(why)
+            }
         };
         if let Some(why) = fault {
             println!("  FAILED: {why}");

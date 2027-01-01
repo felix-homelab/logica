@@ -21,6 +21,7 @@ use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::{
     DuringRelay, REPLY_BYTES, during_relay, lost_the_relay, refuse_relaying,
 };
+use logica_dla_firmware::doubt::{Buffers, Doubt, Verdict};
 use logica_dla_firmware::events::{
     Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
 };
@@ -33,16 +34,17 @@ use logica_dla_firmware::link::{Host, Seen};
 use logica_dla_firmware::ring::Ring;
 use logica_dla_firmware::serial::Answer;
 use logica_dla_firmware::usb3::{
-    ADDRESSED, CONFIGURED, DESCRIPTOR_EVENT, EVENTS_CROSSED, EVENTS_LATE, HOST_PRESENT, LINK_DISABLED,
-    LINK_READY, RECORD_LAST, RECORD_SURVEY, REQUEST_EVENT, SET_UP, STAGE_DATA_OUT, STAGE_IN_TAKEN,
-    STAGE_STATUS, STAGE_UNEXPECTED, START_ADDRESSED, START_READY, START_RECOVERY, START_RESET, START_SET_UP,
-    STAYED_BUSY, STREAM_AWAY_TICKS, STREAM_BUSY_TICKS, STREAM_ENDED, STREAM_GIVEN_UP, STREAM_MISCOUNTED,
-    STREAM_NUDGED, STREAM_QUICK, STREAM_RESET, STREAM_STARVED, STREAM_TROUBLE, STREAM_UNSETTLED, StreamTest,
-    Survey, TRIED, Trial, USB_STATUS_EVENT,
+    ADDRESSED, BUFFERS_FIRST, BUFFERS_GONE, BUFFERS_LOOKS, CONFIGURED, DESCRIPTOR_EVENT, EVENTS_CROSSED,
+    EVENTS_LATE, HOST_PRESENT, LINK_DISABLED, LINK_READY, RECORD_LAST, RECORD_SURVEY, REQUEST_EVENT, SET_UP,
+    STAGE_DATA_OUT, STAGE_IN_TAKEN, STAGE_STATUS, STAGE_UNEXPECTED, START_ADDRESSED, START_READY,
+    START_RECOVERY, START_RESET, START_SET_UP, STAYED_BUSY, STREAM_AWAY_TICKS, STREAM_BUSY_TICKS,
+    STREAM_ENDED, STREAM_GIVEN_UP, STREAM_MISCOUNTED, STREAM_NUDGED, STREAM_QUICK, STREAM_RESET,
+    STREAM_STARVED, STREAM_TROUBLE, STREAM_UNSETTLED, StreamTest, Survey, TRIED, Trial, USB_STATUS_EVENT,
 };
 use logica_dla_firmware::usb3_control::{BULK_BYTES, Control, EP0_BYTES, STREAM_ENDPOINT, control};
 
-use crate::ch569::{Reg, TICKS_PER_MS, failures, feed_watchdog, now, relay, ticks_since, wait_ms};
+use crate::ch569::relay::{self, Trouble};
+use crate::ch569::{Reg, TICKS_PER_MS, failures, feed_watchdog, now, ticks_since, wait_ms};
 
 const fn register(offset: usize) -> Reg<u32> {
     Reg::at(0x4000_8000 + offset)
@@ -554,6 +556,8 @@ pub struct Port {
     orphaned: bool,
     /// The last stream was ended because nobody took it, or for "all outputs off".
     given_up: bool,
+    /// A relay ended because a frame from the FPGA came damaged, and that was not passed on yet.
+    damaged: bool,
     /// The command endpoint and the reply's, and what was armed there.
     command: Aside,
     reply: Aside,
@@ -709,6 +713,12 @@ struct Relay {
     /// How often the block reported trouble, and how often a burst waited for frames.
     trouble: u32,
     starved: u32,
+    /// A frame was reported as damaged, and whether it is lost is not known yet.
+    doubt: Option<Doubt>,
+    /// What was seen of a buffer that did not fit the number.
+    buffers: Buffers,
+    /// One is lost: the relay ends when the whole bursts from before it have gone.
+    damaged: bool,
 }
 
 /// The ring the FPGA's frames pass through: up to 48 slots of 1,024 bytes in RAMX, where the
@@ -725,18 +735,77 @@ fn slot_address(slot: u32) -> u32 {
     RING + slot * SLOT
 }
 
+/// Whether the block is at the other buffer than the good frames say. When that stands, the next frame
+/// goes to a slot that is not its own.
+fn is_turned(relay: &Relay, sequence: u8) -> bool {
+    let since = u32::from(sequence.wrapping_sub(relay.number) & SC_NUMBER);
+    let good = relay.ring.counts().0.wrapping_add(since).wrapping_add(relay.first);
+    (sequence & SC_TOGGLE != 0) != (good % 2 != 0)
+}
+
+/// Looks what became of a frame that was reported as damaged, before anything that came after it is
+/// counted. Returns whether the relay goes on. When the frame is lost, nothing more is asked for.
+#[cold]
+#[inline(never)]
+fn settle(relay: &mut Relay, sequence: u8) -> bool {
+    let verdict = relay.doubt.map(|doubt| doubt.look(sequence, relay::rest(), now(), TICKS_PER_MS));
+    match verdict {
+        Some(Verdict::Lost) => lose(relay),
+        Some(Verdict::Arrived) => relay.doubt = None,
+        _ => {}
+    }
+    !relay.damaged
+}
+
+/// Nothing that comes from here on can be passed on.
+fn lose(relay: &mut Relay) {
+    relay.damaged = true;
+    relay.ring.ask_no_more();
+}
+
+/// Looks whether the block is at the buffer that the good frames say, once in a millisecond or less
+/// often. A look can fall between the number and the buffer, so only what stands ends the relay.
+#[inline(never)]
+fn relay_buffers(relay: &mut Relay) {
+    // so that every good frame that has come is counted
+    relay_look(relay);
+    let sequence = relay::sequence();
+    let turned = is_turned(relay, sequence);
+    let received = relay.ring.counts().0;
+    let at = now();
+    let next = || {
+        // longer than one frame takes; once a relay
+        while relay::sequence() == sequence && ticks_since(at) < NEXT_US * TICKS_PER_US {}
+        relay::sequence()
+    };
+    if relay.buffers.look(sequence, turned, received, at, TICKS_PER_MS, next) && relay::rest().quiet {
+        lose(relay);
+    }
+}
+
+/// How long the value after the first one that did not fit is waited for.
+const NEXT_US: u32 = 10;
+
 /// Looks at the HSPI block: counts the frames that came, points the block's free buffer
 /// register at the next place that is free, and gives a credit for every frame it was
 /// pointed for. At most two frames are on their way, one for each register.
 #[unsafe(link_section = ".data.stream")]
 #[inline(never)]
 fn relay_look(relay: &mut Relay) {
-    let number = relay::sequence() & SC_NUMBER;
+    let trouble = relay::trouble();
+    if trouble != Trouble::None {
+        relay.trouble = relay.trouble.wrapping_add(1);
+        if let Trouble::Damaged(sequence) = trouble {
+            relay.doubt = Some(Doubt::new(sequence, now(), relay.doubt));
+        }
+    }
+    let sequence = relay::sequence();
+    if (relay.doubt.is_some() || relay.damaged) && !settle(relay, sequence) {
+        return;
+    }
+    let number = sequence & SC_NUMBER;
     relay.ring.received(u32::from(number.wrapping_sub(relay.number) & SC_NUMBER));
     relay.number = number;
-    if relay::trouble() {
-        relay.trouble = relay.trouble.wrapping_add(1);
-    }
     // Frame j's register is free once frame j - 2 has come; its slot, and the next one that
     // the 16 bytes behind its payload reach, once the host has taken what was there.
     while let Some((frame, slot)) = relay.ring.point() {
@@ -792,6 +861,7 @@ impl Port {
             stream: None,
             orphaned: false,
             given_up: false,
+            damaged: false,
             command: Aside::default(),
             reply: Aside::default(),
             looked: now(),
@@ -842,11 +912,14 @@ impl Port {
         }
     }
 
-    /// Looks for what no event says: a reply the host does not take while a stream runs, and a
-    /// command endpoint that is not armed. Once in a millisecond or less often.
+    /// Looks for what no event says: a frame that went to a wrong buffer, a reply the host does not take
+    /// while a stream runs, and a command endpoint that is not armed. Once in a millisecond or less often.
     #[inline(never)]
     pub fn watch(&mut self, passed_ms: u32) {
         self.stream_moved();
+        if let Some(relay) = self.stream.as_mut().and_then(|stream| stream.relay.as_mut()) {
+            relay_buffers(relay);
+        }
         if self.stream.is_some()
             && self.reply.stands().0.is_some()
             && !self.later.has(Event::REPLY)
@@ -892,8 +965,12 @@ impl Port {
                 number: sequence & SC_NUMBER,
                 trouble: 0,
                 starved: 0,
+                doubt: None,
+                buffers: Buffers::default(),
+                damaged: false,
             };
-            let _ = relay::trouble();
+            // what is reported of before does not count
+            while relay::trouble() != Trouble::None {}
             relay_look(&mut relay);
             Some(relay)
         } else {
@@ -1002,6 +1079,11 @@ impl Port {
         if let Some(relay) = &stream.relay {
             self.trial.note_last(STREAM_TROUBLE, relay.trouble);
             self.trial.note_last(STREAM_STARVED, relay.starved);
+            self.trial.note_last(BUFFERS_GONE, relay.buffers.gone);
+            self.trial.note_last(BUFFERS_LOOKS, relay.buffers.looks);
+            if let Some(first) = relay.buffers.first {
+                self.trial.note_last(BUFFERS_FIRST, first.into());
+            }
             // a share, since sixteen bits hold the count of one second only
             let long = events.leading_zeros() < 12;
             let (quick, of) = if long { (stream.quick >> 4, events >> 4) } else { (stream.quick, events) };
@@ -1012,6 +1094,8 @@ impl Port {
     /// Ends a stream the host is not going to finish, leaves its endpoint quiet and notes why.
     fn drop_stream(&mut self, why: u8) {
         if let Some(stream) = self.end_stream() {
+            // also when the stream was silent after the frame, and nobody could tell
+            self.damaged |= stream.relay.as_ref().is_some_and(|relay| relay.damaged || relay.doubt.is_some());
             UEP1_TX_CTRL.write(UEP1_TX_CTRL.read() & SEQUENCE);
             self.trial.note_last(why, stream.number);
             if stream.relay.is_some() {
@@ -1082,9 +1166,15 @@ impl Port {
                 && let Some(relay) = &mut stream.relay
             {
                 relay_look(relay);
-                if stream.burst.waiting == 0 && relay.ring.burst_ready() {
-                    self.send_burst();
-                    armed = true;
+                if stream.burst.waiting == 0 {
+                    if relay.ring.burst_ready() {
+                        self.send_burst();
+                        armed = true;
+                    } else if relay.damaged {
+                        // nothing more would come, and the host would wait for it
+                        self.halt_stream(STREAM_GIVEN_UP);
+                        return;
+                    }
                 }
             }
             if armed || status & TRANSACTION != 0 {
@@ -1385,6 +1475,11 @@ impl Port {
     /// Whether a command has ended a relay since the last call.
     pub fn take_orphaned(&mut self) -> bool {
         core::mem::take(&mut self.orphaned)
+    }
+
+    /// Whether a damaged frame has ended a relay since the last call.
+    pub fn take_damaged(&mut self) -> bool {
+        core::mem::take(&mut self.damaged)
     }
 
     /// What was seen since the last call; `spoken` when a command came. The link is lost when

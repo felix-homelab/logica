@@ -484,6 +484,21 @@ fn show_trial(trial: &Usb3Trial) {
                 "  a stopped burst: the block counted {} packets unsent, the sequence number says {ms}",
                 kind & 0x1F
             );
+        } else if trial.last && kind == 0x1D {
+            println!(
+                "  {ms} looks found the link's block at a buffer that did not fit its number, for a moment only"
+            );
+        } else if trial.last && kind == 0x1E {
+            println!("  {ms} such looks were made, one a millisecond or less");
+        } else if trial.last && kind == 0x1F {
+            let (value, next) = (ms & 0xFF, ms >> 8);
+            // the number is in the low four bits
+            let what = match value ^ next {
+                0 => "it stood",
+                moved if moved & 0x0F == 0 => "so the number had moved first",
+                _ => "so the buffer had moved first",
+            };
+            println!("  the first value that did not fit: RX_SC {value:#04x}, then {next:#04x}: {what}");
         } else if kind == 0x76 || kind == 0x77 {
             let what =
                 if kind == 0x76 { "from an arming to its event" } else { "from an event to the arming" };
