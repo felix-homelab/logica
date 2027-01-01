@@ -46,7 +46,7 @@ export function offerFor(info: Target, news: FirmwareNews | null): Offer | null 
   const urgent = !!info.needsFirmware || (!!info.waiting && !own);
   const stock = !own && !urgent;
   if (own && compare(own.version, version) > 0) return none(`This analyser has firmware ${own.version}, newer than the newest release, ${version}.`);
-  if (own && !urgent && compare(own.version, version) === 0) return { is: 'same', urgent: false, text: `This analyser runs Logica ${version}, the newest firmware release.` };
+  if (own && !urgent && compare(own.version, version) === 0) return { is: 'same', urgent: false, text: `This analyser runs firmware ${version}, the newest release.` };
   const tooOld = model.tooOld ? ` It needs Logica ${model.needsLogica} or later; this is ${news.logica}. Update Logica first.` : '';
   if (stock) return none(`Logica's firmware ${version} can replace FNIRSI's on this analyser.${tooOld}`);
   const said = urgent

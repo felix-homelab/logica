@@ -238,7 +238,7 @@ test('both models are told; the same or a newer firmware and FNIRSI\'s are not',
     const firmware = (await panelOf(page)).getByRole('group', { name: 'Firmware of this analyser' });
     const said = {
       'dla16 runs Logica 0.0.9': 'Firmware 0.1.0 is available for this DLA-16 Plus. It has 0.0.9.',
-      'runs Logica 0.1.0': 'This analyser runs Logica 0.1.0, the newest firmware release.',
+      'runs Logica 0.1.0': 'This analyser runs firmware 0.1.0, the newest release.',
       'runs Logica 0.2.0': 'This analyser has firmware 0.2.0, newer than the newest release, 0.1.0.',
       'runs 1.3': "Logica's firmware 0.1.0 can replace FNIRSI's on this analyser.",
     }[dla];
