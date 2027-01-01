@@ -782,7 +782,7 @@ module fast_tb;
 
         if (!request && in_frame && expect_report) begin
             // the report: a header that says 3, its words, the frame's CRC
-            if (words[0][25:0] !== 26'd3) fail("the report's frame does not say 3 in its free bits");
+            if (words[0][25:0] !== {1'b1, 25'd3}) fail("the report's frame does not say 3 and bit 25 in its free bits");
             crc = 32'hFFFF_FFFF;
             for (word = 0; word < count - 1; word = word + 1) crc_word(words[word]);
             if (words[count - 1] !== ~crc) fail("the report frame's CRC is wrong");
@@ -797,7 +797,7 @@ module fast_tb;
             count = 0;
         end else if (!request && in_frame) begin
             if (count != WORDS + 2) fail("the frame does not have a header, 256 payload words and a CRC");
-            if (words[0][25:0] !== frames[25:0]) fail("the header's free bits are not the frame's count");
+            if (words[0][25:0] !== {1'b1, frames[24:0]}) fail("the header's free bits are not bit 25 and the frame's count");
             crc = 32'hFFFF_FFFF;
             for (word = 0; word < WORDS + 1; word = word + 1) crc_word(words[word]);
             if (words[WORDS + 1] !== ~crc) fail("the frame's CRC is wrong");

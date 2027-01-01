@@ -27,6 +27,19 @@ pub const STOP: u32 = 2;
 /// (`0xDC` with 10, [`crate::ours::hspi_ask`]). A design that does not know it changes nothing
 /// and does not answer, which is how the host tells a design from before the report.
 pub const DESCRIBE: u32 = 3;
+/// Set in the free bits of every frame a capture design sends, so that none of them is a
+/// command's (#492): the MCU's block keeps the free bits it sends and those it receives in the
+/// same registers, and a frame that comes in while one goes out can change them. Designs of the
+/// DLA firmware 0.1.0 do not set it.
+pub const FROM_DESIGN: u32 = 1 << 25;
+/// The free bits that hold a data frame's count: the count goes round after 2^25 frames.
+pub const COUNT_BITS: u32 = FROM_DESIGN - 1;
+
+/// The free bits of the data frame that is the `count`th after a start, from 0.
+#[must_use]
+pub const fn data_frame_bits(count: u32) -> u32 {
+    FROM_DESIGN | (count & COUNT_BITS)
+}
 /// The clock the designs sample on: 100 MHz, made by the FPGA's PLL from the board's 50 MHz
 /// oscillator (gateware/stream/rtl/sample_clock.v).
 pub const CLOCK_HZ: u32 = 100_000_000;
@@ -741,5 +754,21 @@ mod tests {
         assert_eq!(LaneMap::folded(&[1, 2, 3]), Err(LaneMapError::Lanes(3)));
         let eight = [5, 31, 0, 17, 9, 2, 24, 12];
         assert_eq!(LaneMap::folded(&eight), LaneMap::new(&eight));
+    }
+
+    #[test]
+    fn a_data_frame_never_reads_as_a_command() {
+        use crate::settings::{LIGHT, OUTPUTS_FRAME, TRIGGER_TABLE};
+        let commands = [START, STOP, DESCRIBE, TRIGGER_TABLE, OUTPUTS_FRAME, LIGHT];
+        // the first counts, those about where the count goes round, and the last of 32 bits
+        let counts = (0..64).chain(COUNT_BITS - 32..=COUNT_BITS + 64).chain(u32::MAX - 8..=u32::MAX);
+        for count in counts {
+            let bits = data_frame_bits(count);
+            assert!(!commands.contains(&bits), "{count}: {bits:#x}");
+            assert_eq!(bits >> 25, 1, "{count}: the mark is set and nothing above the 26 bits");
+        }
+        assert!(commands.iter().all(|&command| command & FROM_DESIGN == 0));
+        assert_eq!(data_frame_bits(COUNT_BITS), 0x03FF_FFFF);
+        assert_eq!(data_frame_bits(COUNT_BITS + 1), FROM_DESIGN, "round to 0, still marked");
     }
 }
