@@ -108,7 +108,7 @@ command exists for agents and the command line too (ADR 0001).
   release whose description is signed with the maintainer's key and fits it. A line over the window
   says when a DLA-32 Plus or DLA-16 Plus with Logica's firmware has an older version, or cannot
   capture without firmware: "Firmware 0.2.0 is available for this DLA-32 Plus. It has 0.1.0.", with
-  **What is new** (the changelog section, as text) and **Not this version** (not offered for an
+  **What is new** (the changelog section with its headings, lists, bold and code, `releasenotes.ts`; anything else as written, never as HTML) and **Not this version** (not offered for an
   analyser that cannot capture without firmware). The same version or a newer one gets no line, and
   an analyser with FNIRSI's firmware never does; its panel only says that Logica's firmware can
   replace FNIRSI's. An automatic check that fails writes a log line; **Check now** says why.
