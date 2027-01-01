@@ -309,6 +309,18 @@ test('the design is read from the commit, and only when all of it is understood'
   ]) assert.throws(() => designAt(root, commit(files)), message);
 });
 
+test('a sourced script of checks is part of the design and brings in nothing further', async (t) => {
+  const { root, commit, script } = repository(t);
+  const at = (line, files = {}) => designAt(root, commit({ ...files, [PINS.script]: `${script}${line}\n` }));
+  const check = 'gateware/made/check.tcl';
+  assert.ok(check in at('source "$here/check.tcl"', { [check]: '# Sourced by the build.\nerror "no"\n' }).files);
+  assert.throws(() => at('source "$here/missing.tcl"'), /has no gateware\/made\/missing.tcl/);
+  for (const inner of ['source other.tcl', 'add_design other.v', 'read "$here/other"']) {
+    assert.throws(() => at('source "$here/check.tcl"', { [check]: `${inner}\n` }), /reads a further file/, inner);
+  }
+  assert.throws(() => at('source "$here/../../../check.tcl"'), /cannot follow to a file/);
+});
+
 test('constraints put together from files are followed to each of them', async (t) => {
   const { root, commit, script } = repository(t);
   const line = 'add_constraint "$here/constraints/top.fdc"\n';

@@ -12,6 +12,30 @@ create_clock -name {clk_50m} [get_ports {clk_50m}] -period {20} -waveform {0 10}
 # crosses between them only through registers made for that.
 create_clock -name {mcu_clk} [get_ports {from_mcu[0]}] -period {8.333} -waveform {0 4.166}
 define_attribute {n:from_mcu[0]} {PAP_CLOCK_DEDICATED_ROUTE} {FALSE}
+# The link's timing (issue #489). The CH569's datasheet gives no setup or hold time and no output
+# delay for the block (firmware/hspi-research.md, section 4), so the figures below are what the
+# design is built to allow, not what the MCU is known to need: README.md, "The link's timing".
+# The MCU changes its lines where HTCLK falls (TCK_MOD = 1 in the firmware's R8_HSPI_AUX), half
+# a period after it rises: the delays below are from that rise. Assumed: they change at the pins
+# from 1.0 ns before the fall to 2.0 ns after it. The design takes them where its clock falls,
+# in registers at the pins (../stream/rtl/stream_core.v).
+set_input_delay -clock [get_clocks {mcu_clk}] -max 6.167 [get_ports {from_mcu[1] from_mcu[2] mcu_data[*]}]
+set_input_delay -clock [get_clocks {mcu_clk}] -min 3.167 [get_ports {from_mcu[1] from_mcu[2] mcu_data[*]}]
+# The clock to the MCU on to_mcu[0] is its own clock, inverted (../stream/rtl/stream_core.v). The
+# MCU takes our lines where that rises (RCK_MOD = 0). Assumed: it needs them 2.0 ns before that
+# and 1.0 ns after it, the board's skew included.
+create_generated_clock -name {link_out_clk} -source [get_ports {from_mcu[0]}] [get_ports {to_mcu[0]}] -master_clock {mcu_clk} -divide_by 1 -invert
+# The output registers take a word where the clock rises and hold it for the whole period (the
+# same bit for both halves), so nothing changes where it falls, which the suite does not know.
+set_false_path -fall_from [get_clocks {mcu_clk}] -to [get_clocks {link_out_clk}]
+set_output_delay -clock [get_clocks {link_out_clk}] -max 2.0 [get_ports {to_mcu[1] to_mcu[2] mcu_data[*]}]
+set_output_delay -clock [get_clocks {link_out_clk}] -min -1.0 [get_ports {to_mcu[1] to_mcu[2] mcu_data[*]}]
+# The MCU's ready and the credit line go through two registers before anything uses them; the
+# credit is a port pin that the MCU's program switches, with no clock of the link's.
+set_false_path -from [get_ports {from_mcu[3] from_mcu[4]}]
+# Our ready is a level the MCU waits for: it may come a period later without harm.
+set_max_delay 16.666 -to [get_ports {to_mcu[3]}]
+
 # The memory's clocks: 400 MHz from its PLL, and the logic's 100 MHz divided from it in the I/O
 # (gateware/memory/rtl/memory_clocks.v), on which the core runs (rtl/fast_design.v, MEMORY = 1).
 # Named so that they can be put in a group of their own.
@@ -24,7 +48,7 @@ create_generated_clock -name {logic_clk} -source [get_pins {memory/clocks/pll:CL
 # oscillator's clock while the I/O clock is held at its buffers.
 create_generated_clock -name {io_clk} -source [get_ports {clk_50m}] [get_pins {fast/io_clocks/pll:CLKOUT0}] -master_clock {clk_50m} -edges {1 2 3} -edge_shift {0.000000 -9.000000 -18.000000} -add
 create_generated_clock -name {word_clk} -source [get_pins {fast/io_clocks/pll:CLKOUT0}] [get_pins {fast/io_clocks/divider:CLKDIVOUT}] -master_clock {io_clk} -divide_by 4 -add
-set_clock_groups -name {unrelated} -asynchronous -group [get_clocks {clk_50m}] -group [get_clocks {mcu_clk}] -group [get_clocks {logic_clk mem_io_clk}] -group [get_clocks {io_clk word_clk}]
+set_clock_groups -name {unrelated} -asynchronous -group [get_clocks {clk_50m}] -group [get_clocks {mcu_clk link_out_clk}] -group [get_clocks {logic_clk mem_io_clk}] -group [get_clocks {io_clk word_clk}]
 # The 50 MHz oscillator. B15 is not one of the part's clock pins, so the way from it to the
 # clock network is not the dedicated one, and place and route refuses that (Place-0084)
 # unless it is told that this is meant.
