@@ -241,6 +241,11 @@ fn inspect(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<
     write_out(out, &summary(&path, &c, container))
 }
 
+/// Why a capture failed, unless a note quotes it, as a failed capture's warning does: once is enough.
+fn failure_to_say<'a>(why: Option<&'a str>, notes: &[logica_core::capture::Note]) -> Option<&'a str> {
+    why.filter(|why| !notes.iter().any(|n| n.message.contains(why)))
+}
+
 /// "12,000,000 samples"
 fn samples(n: u64) -> String {
     format!("{} sample{}", num(n), if n == 1 { "" } else { "s" })
@@ -351,8 +356,8 @@ fn summary(path: &Path, c: &CaptureSummary, container: Option<((u16, u16), u64)>
             format!("a {} decoder ({}), set up in the program that saved it", d.protocol, roles.join(", ")),
         );
     }
-    if let Some(why) = &c.failure {
-        line("Failed", why.clone());
+    if let Some(why) = failure_to_say(c.failure.as_deref(), &c.notes) {
+        line("Failed", why.to_string());
     }
     if let Some(l) = &c.limit {
         line("Ended", l.message.clone());
@@ -478,4 +483,20 @@ fn open(args: &[String], out: &mut dyn Write) -> Result<()> {
         Fail::Failed(format!("{} could not be started: {e}.", installed.executable.display()))
     })?;
     write_out(out, &format!("Opening {} in Logica.\n", file.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use logica_core::capture::{Note, NoteLevel};
+
+    #[test]
+    fn why_a_capture_failed_is_printed_once() {
+        let why = "The analyser was unplugged. Detail: gone.";
+        let note = |message: &str| Note { level: NoteLevel::Warning, message: message.into() };
+        let quoting = note(&format!("The capture failed after 0 samples: {why}"));
+        assert_eq!(super::failure_to_say(Some(why), &[quoting]), None);
+        // a file without that note still says why
+        assert_eq!(super::failure_to_say(Some(why), &[note("Another note.")]), Some(why));
+        assert_eq!(super::failure_to_say(None, &[]), None);
+    }
 }

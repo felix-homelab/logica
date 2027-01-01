@@ -285,6 +285,35 @@ pub struct Engine {
     pub(crate) quit_ended: Vec<(String, bool)>,
 }
 
+/// What begins the technical part of why a capture failed, which comes last, for reports.
+const DETAIL: &str = " Detail: ";
+
+/// `why` a capture ended after its device was unplugged, with what the driver said as the detail.
+fn unplugged_during(why: &str) -> String {
+    let detail = why.split_once(DETAIL).map_or(why, |(_, detail)| detail).trim_end().trim_end_matches('.');
+    // in the middle of a line now, so an article loses its capital
+    let lower = detail.starts_with("The ") || detail.starts_with("A ");
+    let (first, rest) = detail.split_at(usize::from(lower));
+    format!("The analyser was unplugged.{DETAIL}{}{rest}.", first.to_ascii_lowercase())
+}
+
+/// Why a capture failed, as the person reads it: `why`, then that the data is kept when some is
+/// (`kept`), then the detail.
+fn failure_said(why: &str, kept: bool) -> String {
+    let (said, detail) = match why.find(DETAIL) {
+        Some(at) => why.split_at(at),
+        None => (why, ""),
+    };
+    let mut said = said.trim().to_string();
+    if !said.ends_with(['.', '!', '?']) {
+        said.push('.');
+    }
+    if kept {
+        said.push_str(" What was captured until then is kept.");
+    }
+    said + detail
+}
+
 /// Why a capture failed, and why its device is disconnected, after its driver panicked. With
 /// `outputs`, nothing is known of them: no one is left to ask.
 pub(crate) fn driver_lost(outputs: usize) -> String {
@@ -1135,14 +1164,7 @@ impl Engine {
         if let Err(why) = &mut result {
             let gone = r.devices.iter().filter(|id| crate::cmd::devices::drop_gone(self, id)).count();
             if gone > 0 {
-                *why = if r.begun {
-                    format!(
-                        "The analyser was unplugged. What was captured until then is kept. ({})",
-                        why.trim_end().trim_end_matches('.')
-                    )
-                } else {
-                    crate::cmd::devices::UNPLUGGED.into()
-                };
+                *why = if r.begun { unplugged_during(why) } else { crate::cmd::devices::UNPLUGGED.into() };
             }
         }
         if !r.begun {
@@ -1189,6 +1211,8 @@ impl Engine {
         };
         let have = c.store.sample_count();
         let end = if failed.is_some() { have } else { samples.unwrap_or(have).max(have) };
+        // said here and nowhere else, as only here it is known whether anything is kept
+        let failed = failed.map(|why| failure_said(&why, end > 0));
         // a channel that ran ahead of the others when the capture failed is cut back to where
         // they all end, so the capture is finished, readable and saveable
         if let Err(e) = c.store.finish_cut(end) {
@@ -1218,9 +1242,7 @@ impl Engine {
         if let Some(why) = &failed {
             c.meta.notes.push(Note {
                 level: NoteLevel::Warning,
-                message: format!(
-                    "The capture failed after {end} samples: {why} What arrived until then is kept."
-                ),
+                message: format!("The capture failed after {end} samples: {why}"),
             });
         } else if let Some(l) = &limit {
             c.meta.notes.push(Note { level: NoteLevel::Warning, message: l.message.clone() });
@@ -1287,6 +1309,43 @@ impl Engine {
             self.emit(Event::LeaseChanged { device: d, holder: None });
         }
         self.changed();
+    }
+}
+
+#[cfg(test)]
+mod why_a_capture_failed {
+    use super::{failure_said, unplugged_during};
+
+    const STREAM: &str = "The stream failed after 2,367,488 bytes (the USB read failed).";
+
+    #[test]
+    fn an_unplugged_analyser_is_said_plainly_with_the_driver_last() {
+        assert_eq!(
+            failure_said(&unplugged_during(STREAM), true),
+            "The analyser was unplugged. What was captured until then is kept. Detail: the stream failed \
+             after 2,367,488 bytes (the USB read failed)."
+        );
+        assert_eq!(
+            failure_said(&unplugged_during(STREAM), false),
+            "The analyser was unplugged. Detail: the stream failed after 2,367,488 bytes (the USB read \
+             failed)."
+        );
+        // only an article loses its capital, and a detail of the driver's own stays the one detail
+        assert_eq!(unplugged_during("USB gone"), "The analyser was unplugged. Detail: USB gone.");
+        assert_eq!(
+            unplugged_during("The computer slept. Detail: A stall."),
+            "The analyser was unplugged. Detail: a stall."
+        );
+    }
+
+    #[test]
+    fn kept_is_said_only_when_something_is_and_before_the_detail() {
+        assert_eq!(failure_said("no end", false), "no end.");
+        assert_eq!(failure_said("It ended.", true), "It ended. What was captured until then is kept.");
+        assert_eq!(
+            failure_said("It ended. Detail: a stall.", true),
+            "It ended. What was captured until then is kept. Detail: a stall."
+        );
     }
 }
 

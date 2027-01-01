@@ -125,7 +125,9 @@ not the app's (ADR 0022). The first release of that package, DLA firmware 0.1.0,
 
 `release.json` says which design a release carries and what its build must be like. Nothing else
 names it: another design, build script, seed or interface number is a change to this file, in a
-reviewed pull request. `node scripts/gateware-build.mjs --commit <commit> --out <folder>` has the
+reviewed pull request. The project it names, `felix-homelab/logica-ci`, is for GitHub's release
+runs and the maintainer's release path alone; trial builds and simulations go into
+`felix-homelab/logica`. `node scripts/gateware-build.mjs --commit <commit> --out <folder>` has the
 maintainer's build server build that commit, and keeps the bitstream only when all of this holds.
 `release-dla16.json` says the same for the DLA-16 Plus's design, and
 `--pins gateware/release-dla16.json` takes it instead:
