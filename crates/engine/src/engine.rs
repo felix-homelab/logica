@@ -28,7 +28,7 @@ use crate::state::Capture;
 
 /// How long a poll takes in device data at least, if there is any. It takes in for as long again
 /// as commands have run since ([`Away`]), so that what the device brings catches up.
-const POLL_BUDGET: Duration = Duration::from_millis(25);
+pub(crate) const POLL_BUDGET: Duration = Duration::from_millis(25);
 
 /// The longest a poll takes in device data, so that a device faster than this computer does not
 /// keep commands waiting for good (the stop among them).
@@ -279,6 +279,10 @@ pub struct Engine {
     pub(crate) meter: Arc<Meter>,
     revision: u64,
     next_id: u64,
+    /// Set once the program quits ([`Engine::shut_down`]).
+    pub(crate) ending: crate::end::Ending,
+    /// Captures that ended because it quits, and whether each is a ring capture; to be kept.
+    pub(crate) quit_ended: Vec<(String, bool)>,
 }
 
 /// Why a capture failed, and why its device is disconnected, after its driver panicked. With
@@ -333,6 +337,8 @@ impl Engine {
             meter: Arc::default(),
             revision: 0,
             next_id: 1,
+            ending: Default::default(),
+            quit_ended: Vec::new(),
         }
     }
 
@@ -811,7 +817,7 @@ impl Engine {
 
     /// Brings `r`'s capture up to what its intake has: the news, waiting up to `wait` for some,
     /// then the newest view, the live decoders and the progress.
-    fn pump(&mut self, r: &mut Running, wait: Duration) {
+    pub(crate) fn pump(&mut self, r: &mut Running, wait: Duration) {
         let mut wait = wait;
         while !r.ended
             && let Some(n) = r.intake.next(wait)
@@ -1145,6 +1151,9 @@ impl Engine {
             self.capture_failed(&r.capture, &why);
             self.changed();
             return Some(why);
+        }
+        if self.ending.began() {
+            self.quit_ended.push((r.capture.clone(), r.keep.is_some()));
         }
         match result {
             Ok(outcome) => {

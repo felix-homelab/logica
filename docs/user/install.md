@@ -92,5 +92,7 @@ sees what any web request shows, such as your internet address. Switched off, no
 ## Where Logica keeps its data
 
 Working captures, the lock file that lets `logica mcp` find a running engine, and logs are in the
-data folder: the app's user-data folder named `Logica`. Set `LOGICA_DATA_DIR` to use another
+data folder: the app's user-data folder named `Logica`. A capture that was running when you quit
+Logica is kept in `captures/kept` there and listed under Recent; delete the file when you do not
+need it. Set `LOGICA_DATA_DIR` to use another
 folder.

@@ -13,6 +13,7 @@ import {
   MessageChannelMain,
   nativeTheme,
   net,
+  powerMonitor,
   protocol,
   screen,
   shell,
@@ -74,6 +75,14 @@ let engineState: EngineState = { state: 'starting' };
 let restarts = 0;
 const crashes: number[] = [];
 let quitting = false;
+/** Whether a firmware update is being written; quitting asks first. */
+let writingFirmware = false;
+/** The engine's orderly end under way, and whether it is over. */
+let ending: Promise<void> | undefined;
+let ended = false;
+// how long the engine has for its orderly end, and how long main waits before it ends it anyway
+const END_LIMIT_MS = 2500;
+const END_WAIT_MS = 3000;
 let main: BrowserWindow | undefined;
 /** Windows whose page has loaded: they get an engine port whenever an engine is ready. */
 const loaded = new Set<BrowserWindow>();
@@ -166,8 +175,10 @@ function startEngine(): void {
   engine = child;
   child.stdout?.on('data', (d: Buffer) => log.write('info', 'engine', d.toString()));
   child.stderr?.on('data', (d: Buffer) => log.write('error', 'engine', d.toString()));
-  child.on('message', (m: { type?: string; port?: number; error?: string; message?: string }) => {
-    if (m.type === 'ready') {
+  child.on('message', (m: { type?: string; port?: number; error?: string; message?: string; writing?: boolean }) => {
+    if (m.type === 'writing') {
+      writingFirmware = m.writing === true;
+    } else if (m.type === 'ready') {
       for (const file of downloads.values()) child.postMessage({ type: 'downloaded', file });
       setEngineState({ state: 'running', restarts });
       for (const w of loaded) connect(w);
@@ -182,6 +193,7 @@ function startEngine(): void {
   });
   child.on('exit', (code) => {
     if (engine === child) engine = undefined;
+    writingFirmware = false;
     if (quitting) return;
     mcpPort = null;
     broadcast('logica:mcp', { port: null, error: null });
@@ -327,6 +339,20 @@ function createMain(): void {
     saveWindowState(win);
     if (confirmed || smoke) return;
     e.preventDefault();
+    if (writingFirmware) {
+      const choice = dialog.showMessageBoxSync(win, {
+        type: 'warning',
+        buttons: ['Keep writing', 'Quit anyway'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Firmware is being written.',
+        detail: 'Quitting now cuts the update off, and the analyser then needs it written again before it works. Wait until the update is done.',
+      });
+      if (choice === 0) {
+        quitting = false;
+        return;
+      }
+    }
     void unsavedTitles(win).then((titles) => {
       if (titles.length > 0) {
         const choice = dialog.showMessageBoxSync(win, {
@@ -335,7 +361,7 @@ function createMain(): void {
           defaultId: 1,
           cancelId: 1,
           message: titles.length === 1 ? 'A capture has unsaved changes.' : `${titles.length} captures have unsaved changes.`,
-          detail: `${titles.join('\n')}\n\nRecordings, decoders, markers and names since the last save are lost when Logica closes.`,
+          detail: `${titles.join('\n')}\n\nRecordings, decoders, markers and names since the last save are lost when Logica closes. A capture that is still running is stopped and kept: it is under Recent at the next start.`,
         });
         if (choice !== 0) {
           quitting = false;
@@ -345,6 +371,11 @@ function createMain(): void {
       confirmed = true;
       win.close();
     });
+  });
+  // Windows shutting down or logging off closes no window: the engine ends in the time it gets
+  win.on('session-end', () => {
+    quitting = true;
+    void endEngine();
   });
   win.on('closed', () => {
     main = undefined;
@@ -521,10 +552,44 @@ app.on('before-quit', () => {
   quitting = true;
 });
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => {
+/**
+ * Lets the engine stop captures, switch outputs off and close the analysers (docs/architecture.md,
+ * "Quitting"), then ends its process; after END_WAIT_MS it ends it whatever it is doing.
+ */
+function endEngine(): Promise<void> {
+  return (ending ??= new Promise<void>((resolve) => {
+    const child = engine;
+    if (!child) return resolve();
+    const done = (): void => {
+      clearTimeout(timer);
+      child.kill();
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      log.write('warn', 'main', 'The engine did not end in time; its process is ended.');
+      done();
+    }, END_WAIT_MS);
+    child.once('exit', done);
+    child.on('message', (m: { type?: string; kept?: string[]; problems?: string[] }) => {
+      if (m.type !== 'ended') return;
+      for (const problem of m.problems ?? []) log.write('warn', 'main', `While quitting: ${problem}`);
+      // what was kept is offered on the Start screen at the next start
+      if (m.kept?.length) setSettings(m.kept.reduce(settingsFile.withRecent, settings));
+      done();
+    });
+    child.postMessage({ type: 'shutdown', limitMs: END_LIMIT_MS });
+  }));
+}
+
+// every way of quitting comes here, the windows closed already; quitting again changes nothing
+app.on('will-quit', (e) => {
   quitting = true;
-  engine?.postMessage({ type: 'mcp-stop' });
-  engine?.kill();
+  if (ended || !engine) return;
+  e.preventDefault();
+  void endEngine().then(() => {
+    ended = true;
+    app.quit();
+  });
 });
 
 /** Windows, and Linux as an AppImage, the only Linux format that can replace itself. */
@@ -584,6 +649,12 @@ ipcMain.handle('logica:download-firmware', async (_e, model: unknown): Promise<D
 });
 
 void app.whenReady().then(() => {
+  // macOS and Linux shutting down or logging out: quit as usual, so that the analysers are left idle
+  // (Electron passes an event its types leave out)
+  powerMonitor.on('shutdown', (...args: unknown[]) => {
+    (args[0] as { preventDefault?(): void } | undefined)?.preventDefault?.();
+    app.quit();
+  });
   log.init(join(dataDir(), 'logs'));
   log.write('info', 'main', `Logica ${app.getVersion()} starts (${process.platform} ${process.arch}, Electron ${process.versions.electron}).`);
   serveApp();

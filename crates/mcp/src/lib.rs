@@ -15,6 +15,7 @@ pub mod text;
 pub mod tools;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -38,6 +39,32 @@ fn render_note(out: &Value) -> String {
 /// Serves one client over stdin and stdout until it disconnects (`logica mcp --headless`).
 pub async fn serve_stdio(shared: Arc<Shared>) -> std::io::Result<()> {
     guard::serve_lines(shared, tokio::io::stdin(), tokio::io::stdout()).await
+}
+
+/// Returns when the process is asked to end (Ctrl-C, or SIGTERM where there is one).
+async fn interrupted() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate())?;
+        tokio::select! {
+            asked = tokio::signal::ctrl_c() => asked,
+            _ = term.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
+}
+
+/// The orderly end of a windowless engine: captures stop and devices are closed, their outputs
+/// off. Its working files go with it, so nothing is kept. A device or a command that does not
+/// end in time is left behind.
+async fn end(shared: Arc<Shared>) {
+    let ending = tokio::task::spawn_blocking(move || shared.shut_down(Duration::from_millis(2_500), None));
+    match tokio::time::timeout(Duration::from_secs(3), ending).await {
+        Ok(Ok(ended)) => ended.problems.iter().for_each(|p| eprintln!("logica: {p}")),
+        _ => eprintln!("logica: the engine did not end in time."),
+    }
 }
 
 /// How `logica mcp` runs.
@@ -109,7 +136,12 @@ pub async fn stdio_entry(o: Options) -> std::io::Result<()> {
             o.data_dir.display()
         ),
     }
-    let result = serve_stdio(shared).await;
+    // the agent leaving and Ctrl-C end it alike
+    let result = tokio::select! {
+        served = serve_stdio(shared.clone()) => served,
+        asked = interrupted() => asked,
+    };
+    end(shared).await;
     lock::remove_if_ours(&o.data_dir, &me);
     server.stop().await;
     result

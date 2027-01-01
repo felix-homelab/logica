@@ -87,6 +87,7 @@ pub struct LogicaEngine {
     shared: Arc<Shared>,
     events: Arc<Mutex<broadcast::Receiver<Event>>>,
     mcp: McpEndpoint,
+    work_dir: std::path::PathBuf,
 }
 
 #[napi]
@@ -95,8 +96,9 @@ impl LogicaEngine {
     /// (`docs/architecture.md`; the settings' memory for capture data), the engine's default when absent.
     #[napi(constructor)]
     pub fn new(work_dir: String, cache_mb: Option<u32>) -> Self {
+        let work_dir = std::path::PathBuf::from(work_dir);
         let mut cfg = EngineConfig {
-            data_dir: Some(work_dir.into()),
+            data_dir: Some(work_dir.clone()),
             vla_addresses: EngineConfig::vla_from_env(),
             usb: EngineConfig::usb_from_env(),
             guard: logica_engine::guard::GuardConfig::from_env(),
@@ -123,7 +125,7 @@ impl LogicaEngine {
         // commands and MCP does not offer them (ADR 0008)
         let shared = Shared::new(engine, true);
         let events = Arc::new(Mutex::new(shared.events()));
-        LogicaEngine { shared, events, mcp: McpEndpoint::new() }
+        LogicaEngine { shared, events, mcp: McpEndpoint::new(), work_dir }
     }
 
     /// Serves MCP on 127.0.0.1 and announces it in the lock file in `dataDir`. Returns the port.
@@ -139,6 +141,20 @@ impl LogicaEngine {
     #[napi]
     pub fn stop_mcp(&self) {
         self.mcp.stop();
+    }
+
+    /// The orderly end before the app quits; not part of the command API. Captures stop at once,
+    /// also those a command waits for. Resolves within about `limitMs` to `{"kept":[…],
+    /// "problems":[…]}`: the running captures saved in `kept` in the working folder, and what
+    /// could not be done.
+    #[napi]
+    pub fn shutdown(&self, limit_ms: u32) -> AsyncTask<Shutdown> {
+        self.shared.begin_ending();
+        AsyncTask::new(Shutdown {
+            shared: self.shared.clone(),
+            limit: Duration::from_millis(limit_ms.into()),
+            keep: self.work_dir.join("kept"),
+        })
     }
 
     /// The command API version, "major.minor".
@@ -162,6 +178,26 @@ impl LogicaEngine {
             events: self.events.clone(),
             timeout: Duration::from_millis(timeout_ms.into()),
         })
+    }
+}
+
+pub struct Shutdown {
+    shared: Arc<Shared>,
+    limit: Duration,
+    keep: std::path::PathBuf,
+}
+
+impl Task for Shutdown {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> napi::Result<String> {
+        let ended = self.shared.shut_down(self.limit, Some(&self.keep));
+        serde_json::to_string(&ended).map_err(|e| napi::Error::from_reason(e.to_string()))
+    }
+
+    fn resolve(&mut self, _: Env, output: String) -> napi::Result<String> {
+        Ok(output)
     }
 }
 

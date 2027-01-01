@@ -13,7 +13,7 @@ use logica_formats::{self as import, StoreTarget};
 
 use crate::contract::{CommandError, ErrorCode};
 use crate::engine::{Ctx, Done, Engine, err};
-use crate::state::{CaptureSummary, SavedSession};
+use crate::state::{Capture, CaptureSummary, SavedSession};
 
 use super::{Nothing, inv, out};
 
@@ -233,6 +233,65 @@ pub struct FileSaveOut {
     pub bytes: u64,
 }
 
+/// What a saved capture holds besides its data.
+fn saved_session(c: &Capture) -> serde_json::Value {
+    out(&SavedSession {
+        decoders: c.decoders.iter().map(|(id, d)| (id.clone(), d.config.clone())).collect(),
+        analog: c.analog.iter().map(|(id, a)| (id.clone(), a.config.clone())).collect(),
+        markers: c.markers.values().cloned().collect(),
+        groups: c.groups.clone(),
+        hidden: c.hidden.iter().copied().collect(),
+        whole_packets: c.whole_packets.clone(),
+    })
+}
+
+/// A file name in `dir` from a title that is not taken yet: a later start counts its captures
+/// from 1 again.
+fn free_name(dir: &Path, title: &str) -> PathBuf {
+    let name: String = title
+        .chars()
+        .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '-' } else { c })
+        .take(60)
+        .collect();
+    let name = name.trim().trim_matches('.');
+    let name = if name.is_empty() { "Capture" } else { name };
+    let mut path = dir.join(format!("{name}.lacap"));
+    let mut n = 1;
+    while path.exists() {
+        n += 1;
+        path = dir.join(format!("{name} ({n}).lacap"));
+    }
+    path
+}
+
+/// Saves a capture that ended because the program quits into `dir`. Its working file is completed
+/// and moved there, which writes little however long the capture is; a ring capture's working file
+/// is several files, so it is copied.
+pub(crate) fn keep(e: &mut Engine, capture: &str, ring: bool, dir: &Path) -> Result<PathBuf, String> {
+    let c = e.captures.get(capture).ok_or_else(|| format!("{capture} is gone, so it was not kept."))?;
+    let fail = |why: String| format!("{} could not be kept: {why}", c.meta.title);
+    if !c.store.is_finished() {
+        return Err(fail("its data was not completed.".into()));
+    }
+    let work = e.cfg.data_dir.as_ref().map(|d| d.join(format!("{capture}.lacap")));
+    let work = work.ok_or_else(|| fail("there is no working folder.".into()))?;
+    std::fs::create_dir_all(dir).map_err(|x| fail(x.to_string()))?;
+    let target = free_name(dir, &c.meta.title);
+    let session = saved_session(c);
+    if ring {
+        let f = StdFile::create(&target).map_err(|x| fail(x.to_string()))?;
+        if let Err(x) = lacap::save_as(&c.store, &c.meta, &session, &f) {
+            drop(f);
+            let _ = std::fs::remove_file(&target);
+            return Err(fail(x.to_string()));
+        }
+    } else {
+        lacap::save(&c.store, &c.meta, &session).map_err(|x| fail(x.to_string()))?;
+        std::fs::rename(&work, &target).map_err(|x| fail(x.to_string()))?;
+    }
+    Ok(target)
+}
+
 pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, CommandError> {
     let c = e.capture(&i.capture)?;
     if c.meta.state == logica_core::capture::CaptureState::Capturing {
@@ -264,15 +323,7 @@ pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, Comma
             "Captures are saved as .lacap; exporting to .sr, VCD or CSV comes in milestone M5.",
         ));
     }
-    let session = SavedSession {
-        decoders: c.decoders.iter().map(|(id, d)| (id.clone(), d.config.clone())).collect(),
-        analog: c.analog.iter().map(|(id, a)| (id.clone(), a.config.clone())).collect(),
-        markers: c.markers.values().cloned().collect(),
-        groups: c.groups.clone(),
-        hidden: c.hidden.iter().copied().collect(),
-        whole_packets: c.whole_packets.clone(),
-    };
-    let session = out(&session);
+    let session = saved_session(c);
     let fail = |x: lacap::LacapError| {
         err(ErrorCode::Failed, format!("{} could not be saved: {x}", target.display()))
     };

@@ -1,0 +1,153 @@
+//! The orderly end of an engine whose program quits (issue #504): running captures stop and are
+//! kept, outputs that were switched on go off, and devices are closed, all within a time limit.
+//! Devices are dealt with at the same time, so that one that does not answer holds up no other.
+//! What is not done when the time is over is left as it is: the process ends.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant};
+
+use logica_device::{Device, Output, StopSignal};
+
+use crate::engine::{Engine, POLL_BUDGET};
+
+/// Says that the program is quitting. It is not behind the engine's lock: a command that waits
+/// for a capture holds that lock, and ends once the capture is asked to stop.
+#[derive(Clone, Default)]
+pub struct Ending(Arc<State>);
+
+#[derive(Default)]
+struct State {
+    began: AtomicBool,
+    stops: Mutex<Vec<StopSignal>>,
+}
+
+impl Ending {
+    fn stops(&self) -> MutexGuard<'_, Vec<StopSignal>> {
+        self.0.stops.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Asks every capture to stop; from now on no capture starts and no device is connected.
+    pub fn begin(&self) {
+        let stops = self.stops();
+        self.0.began.store(true, Ordering::Release);
+        stops.iter().for_each(StopSignal::stop);
+    }
+
+    pub fn began(&self) -> bool {
+        self.0.began.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn watch(&self, stop: &StopSignal) {
+        let mut stops = self.stops();
+        if self.began() {
+            stop.stop();
+        }
+        stops.push(stop.clone());
+    }
+}
+
+/// What an orderly end did.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct Ended {
+    /// The captures that were running, as files that can be opened again.
+    pub kept: Vec<PathBuf>,
+    /// What could not be done, as sentences for the log.
+    pub problems: Vec<String>,
+}
+
+/// A device's id once it is closed, and the outputs it could not confirm off.
+type Closed = (String, Vec<u32>);
+
+/// Switches off what is on and closes the device, on a thread of its own: a device that does not
+/// answer is left behind.
+fn release(id: String, mut device: Box<dyn Device>, on: Vec<Output>, done: mpsc::Sender<Closed>) {
+    std::thread::spawn(move || {
+        let failed: Vec<u32> = on
+            .into_iter()
+            .filter(|o| device.set_output(Output { enabled: false, ..*o }).is_err())
+            .map(|o| o.index)
+            .collect();
+        device.close();
+        // closing switches outputs off too: what the device says afterwards counts
+        let still_on =
+            failed.into_iter().filter(|&i| device.output_state(i).is_none_or(|o| o.enabled)).collect();
+        let _ = done.send((id, still_on));
+    });
+}
+
+impl Engine {
+    /// The handle that says the program is quitting.
+    pub fn ending(&self) -> Ending {
+        self.ending.clone()
+    }
+
+    /// Ends the engine in an orderly way within `limit`. The captures that were running are saved
+    /// in `keep`, if given. Calling it again does nothing more.
+    pub fn shut_down(&mut self, limit: Duration, keep: Option<&Path>) -> Ended {
+        let until = Instant::now() + limit;
+        self.ending.begin();
+        let mut ended = Ended::default();
+        let (done, closed) = mpsc::channel();
+        let mut closing: Vec<String> = Vec::new();
+        loop {
+            // a device is closed as soon as no capture holds it
+            for (id, d) in &mut self.devices {
+                if let Some(device) = d.device.take() {
+                    let on = d.outputs.iter().filter(|o| o.enabled).copied().collect();
+                    release(id.clone(), device, on, done.clone());
+                    closing.push(id.clone());
+                }
+            }
+            // what has ended is saved at once, whatever the others still do
+            for (capture, ring) in std::mem::take(&mut self.quit_ended) {
+                let Some(dir) = keep else { continue };
+                match crate::cmd::files::keep(self, &capture, ring, dir) {
+                    Ok(path) => ended.kept.push(path),
+                    Err(why) => ended.problems.push(why),
+                }
+            }
+            while let Ok((id, still_on)) = closed.try_recv() {
+                closing.retain(|c| *c != id);
+                self.devices.remove(&id);
+                if !still_on.is_empty() {
+                    ended.problems.push(format!(
+                        "{id} could not confirm that output {} is off.",
+                        still_on.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+                    ));
+                }
+            }
+            let waiting = self.devices.values().any(|d| d.device.is_some());
+            if self.running.is_empty() && closing.is_empty() && !waiting && self.quit_ended.is_empty() {
+                break;
+            }
+            if Instant::now() >= until {
+                break;
+            }
+            let mut i = 0;
+            while i < self.running.len() {
+                let mut r = self.running.remove(i);
+                r.intake.work(POLL_BUDGET);
+                self.pump(&mut r, Duration::ZERO);
+                if r.ended && r.handle.is_finished() {
+                    self.finish_running(r, Duration::ZERO);
+                } else {
+                    self.running.insert(i, r);
+                    i += 1;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for r in &self.running {
+            ended.problems.push(format!(
+                "The capture on {} did not stop in time; what it had is not kept.",
+                r.devices.join(" and ")
+            ));
+        }
+        for id in closing {
+            ended.problems.push(format!("{id} did not answer while it was closed."));
+        }
+        ended
+    }
+}

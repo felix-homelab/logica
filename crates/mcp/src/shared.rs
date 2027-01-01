@@ -1,14 +1,15 @@
 //! The engine shared by every MCP client: commands run one at a time behind a lock, and engine
 //! events are fanned out to async listeners.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::sync::broadcast;
 
 use logica_engine::contract::Safety;
-use logica_engine::{Actor, CommandError, Engine, ErrorCode, Event, Invocation};
+use logica_engine::{Actor, CommandError, Ended, Ending, Engine, ErrorCode, Event, Invocation};
 
 /// How long the pump rests between two takes of a running capture's data. A device thread
 /// waits once the engine's queue of deliveries is full, so the rest bounds the rate a capture
@@ -24,6 +25,8 @@ pub struct Shared {
     events: broadcast::Sender<Event>,
     /// A headless engine has no one to ask, so it refuses `output` commands unless allowed (`docs/user/mcp.md`).
     allow_outputs: bool,
+    /// Reached without the engine's lock, which a command that waits for a capture holds.
+    ending: Ending,
 }
 
 impl Shared {
@@ -37,7 +40,8 @@ impl Shared {
                 let _ = tx.send(e);
             }
         });
-        let shared = Arc::new(Shared { engine: Mutex::new(engine), events, allow_outputs });
+        let ending = engine.ending();
+        let shared = Arc::new(Shared { engine: Mutex::new(engine), events, allow_outputs, ending });
         // while a capture runs, take in its data regularly so the live view and live decoders
         // keep up without any client asking; ends when the engine is dropped
         let weak = Arc::downgrade(&shared);
@@ -65,6 +69,23 @@ impl Shared {
 
     pub fn events(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
+    }
+
+    /// Says that the program quits, which stops the captures at once; [`Self::shut_down`]
+    /// does the rest.
+    pub fn begin_ending(&self) {
+        self.ending.begin();
+    }
+
+    /// The orderly end of the engine ([`Engine::shut_down`]); the time a command that is under
+    /// way takes counts towards `limit`.
+    pub fn shut_down(&self, limit: Duration, keep: Option<&Path>) -> Ended {
+        let until = Instant::now() + limit;
+        self.begin_ending();
+        let mut engine = self.engine();
+        // also after a long wait for the engine, the devices get a moment
+        let left = until.saturating_duration_since(Instant::now()).max(Duration::from_millis(500));
+        engine.shut_down(left, keep)
     }
 
     /// Runs one command, applying the output rule of this engine.

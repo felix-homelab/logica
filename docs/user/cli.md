@@ -45,6 +45,9 @@ Speaks MCP on stdin and stdout for an agent ([MCP](mcp.md)).
 | `--headless` | Becomes an engine without a window instead (also chosen without a display), which later `logica mcp` processes share. Use this where the app is not installed |
 | `--allow-outputs` | Lets that windowless engine take `output` commands. An agent still cannot switch a hardware output ([MCP](mcp.md#security)) |
 
+When its agent leaves, or on Ctrl-C or SIGTERM, a headless engine stops its captures and closes
+the analysers with their outputs off; its captures are not kept.
+
 For Claude Code: `claude mcp add logica -- logica mcp --headless`.
 
 ## `logica help`, `logica version`

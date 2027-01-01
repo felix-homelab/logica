@@ -189,7 +189,15 @@ pub(crate) fn list(e: &mut Engine, _: &Ctx, _: Nothing) -> Result<Done, CommandE
     Ok(Done::query(out(&DeviceListOut { devices: entries(e) })))
 }
 
+fn not_quitting(e: &Engine) -> Result<(), CommandError> {
+    if e.ending.began() {
+        return Err(err(ErrorCode::Busy, "Logica is closing, so nothing new is started."));
+    }
+    Ok(())
+}
+
 pub(crate) fn connect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, CommandError> {
+    not_quitting(e)?;
     let found = entry_to_use(e, &i.device, |info| info.problem.is_some() || info.waiting.is_some())?;
     if let Some(why) = found.info.problem.as_ref().or(found.info.waiting.as_ref()) {
         let (model, later) = (&found.info.model, asked_later(e));
@@ -560,6 +568,7 @@ fn check_together(
 }
 
 pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done, CommandError> {
+    not_quitting(e)?;
     let mut ids = vec![i.device.clone()];
     ids.extend(i.with.clone().unwrap_or_default());
     check_together(e, ctx, &ids, i.align.as_ref())?;
@@ -615,6 +624,7 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         },
     };
     let stop = StopSignal::new();
+    e.ending.watch(&stop);
     let stop2 = stop.clone();
     let sources: Vec<Source> = devs.iter().map(|(_, d)| device_source(d.info())).collect();
     let source = match sources.as_slice() {

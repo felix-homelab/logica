@@ -46,6 +46,31 @@ the host by long poll (`nextEvents`), so the engine's threads never call into Ja
 window and the engine process talk over a `MessagePort`, so command traffic does not pass through
 the main process.
 
+### Quitting
+
+Every way out of the app (menu and shortcut, the last window closed, the system shutting down or
+logging out, and the quit after which an update is installed) ends the engine in order before its
+process is ended: main sends the engine process a message of its own, not a command. The engine
+(`Engine::shut_down`):
+
+- asks every capture to stop, also one that a command waits for, and from then on starts no
+  capture and connects no device;
+- saves each capture that was running into `kept/` in the folder of working captures, by moving
+  its completed working file there (a ring capture is copied). The app puts these files under
+  Recent, so the next start offers them;
+- switches off the outputs that were on and closes the devices, each on a thread of its own.
+
+The engine has 2.5 s, and main ends the process after 3 s whatever it is doing, so that a device
+that does not answer, a long command or a disk that hangs cannot keep the app open. What was not
+done then is lost, as when the process is killed. Quitting again meanwhile changes nothing.
+
+While firmware is written, closing the window or quitting asks first, as it cuts the update off.
+On Windows a shutdown or log-off closes no window: the engine gets the same message, and the time
+Windows leaves.
+
+`logica mcp --headless` ends in the same order when its agent leaves and on Ctrl-C or SIGTERM,
+without keeping captures, which lie in a temporary folder.
+
 ### Shared session
 
 The window and every agent attach to the same engine session. A capture an agent starts appears in

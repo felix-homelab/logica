@@ -12,6 +12,7 @@ interface NativeEngine {
   nextEvents(timeoutMs: number): Promise<string>;
   startMcp(dataDir: string): number;
   stopMcp(): void;
+  shutdown(limitMs: number): Promise<string>;
 }
 
 interface Native {
@@ -64,6 +65,24 @@ interface Call {
 
 const failure = (id: number, message: string) => ({ id, response: JSON.stringify({ ok: false, error: { code: 'failed', message } }) });
 
+let writes = 0;
+function sayWriting(change: number): void {
+  writes += change;
+  parent.postMessage({ type: 'writing', writing: writes > 0 });
+}
+
+/** The orderly end (docs/architecture.md, "Quitting"): main waits for the answer, then ends this process. */
+async function shutdown(limitMs: number): Promise<void> {
+  let ended: { kept: string[]; problems: string[] } = { kept: [], problems: [] };
+  try {
+    ended = JSON.parse(await engine.shutdown(limitMs)) as typeof ended;
+    stopMcp();
+  } catch (e) {
+    ended.problems.push(`The engine could not end in an orderly way: ${String(e)}`);
+  }
+  parent.postMessage({ type: 'ended', ...ended });
+}
+
 function serve(port: MessagePortMain): void {
   ports.add(port);
   port.on('message', (e) => {
@@ -76,11 +95,17 @@ function serve(port: MessagePortMain): void {
       port.postMessage(failure(id, err instanceof TypeError ? `The input of ${command} cannot be sent to the engine.` : (err as Error).message));
       return;
     }
+    // main asks before quitting while firmware is written, which would cut the update off
+    const writing = command === 'firmware.update';
+    if (writing) sayWriting(1);
     // a window is the person: every command from it carries the actor "user" (docs/architecture.md)
     engine
       .execute('user', command, text)
       .then((response) => port.postMessage({ id, response }))
-      .catch((err: unknown) => port.postMessage(failure(id, `The engine failed on ${command}: ${String(err)}`)));
+      .catch((err: unknown) => port.postMessage(failure(id, `The engine failed on ${command}: ${String(err)}`)))
+      .finally(() => {
+        if (writing) sayWriting(-1);
+      });
   });
   port.on('close', () => ports.delete(port));
   port.start();
@@ -119,10 +144,11 @@ function stopMcp(): void {
 }
 
 parent.on('message', (e) => {
-  const msg = (e.data ?? {}) as { type?: string; dataDir?: string; file?: DownloadedFile };
+  const msg = (e.data ?? {}) as { type?: string; dataDir?: string; file?: DownloadedFile; limitMs?: number };
   if (msg.type === 'port' && e.ports[0]) serve(e.ports[0]);
   else if (msg.type === 'mcp-start' && msg.dataDir) startMcp(msg.dataDir);
   else if (msg.type === 'mcp-stop') stopMcp();
+  else if (msg.type === 'shutdown') void shutdown(msg.limitMs ?? 0);
   else if (msg.type === 'downloaded' && msg.file) downloads.set(msg.file.name, msg.file);
 });
 
