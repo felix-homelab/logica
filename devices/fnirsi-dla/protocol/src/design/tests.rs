@@ -376,9 +376,38 @@ fn the_builds_with_changes_report_the_release_under_other_names_and_that_they_se
             assert_eq!(report.features.settings, release.features.settings, "the firmware's frames");
             let features =
                 Features { sends_changes: false, takes_levels: false, interface: None, ..report.features };
-            assert_eq!(Report { name: release.name.clone(), features, ..report }, release);
+            // the one that is released offers the faster rates too (the test below)
+            let (name, version, packs) = (release.name.clone(), release.version, Vec::new());
+            assert_eq!(Report { name, version, packs, features, ..report }, release);
         }
     }
+}
+
+#[test]
+fn the_released_designs_offer_twice_the_plain_rates_while_the_signal_packs() {
+    for pattern in [false, true] {
+        for (report, widths) in
+            [(super::fast_needed(pattern, true), 4), (super::fast_dla16(pattern, true), 3)]
+        {
+            assert_eq!(report.version, [0, 10, 0]);
+            // what every signal can have is as it was
+            let plain: Vec<(u8, u16)> =
+                report.offered().iter().map(|mode| (mode.lanes, mode.least_divide)).collect();
+            assert_eq!(plain, [(4, 2), (8, 4), (16, 8), (32, 20)][..widths]);
+            let packs: Vec<(u8, u16)> =
+                report.offered_packs().iter().map(|packs| (packs.lanes, packs.least_divide)).collect();
+            assert_eq!(packs, [(4, 1), (8, 2), (16, 4), (32, 8)][..widths]);
+            // the tops are rates of the stock's table, which tag 13 offers
+            assert!(packs.iter().all(|&(_, divide)| report.offers_rate(1_000_000_000 / u32::from(divide))));
+            // a reader that does not know the field is left with the plain ones
+            let without = Report { packs: Vec::new(), ..report.clone() };
+            assert_eq!(without.offered(), report.offered());
+        }
+        // and none of them without the memory
+        assert!(super::fast_needed(pattern, false).offered_packs().is_empty());
+        assert!(super::fast_dla16(pattern, false).offered_packs().is_empty());
+    }
+    assert!(super::fast_changes(false, true).packs.is_empty(), "the bench's reference stays as it was");
 }
 
 #[test]
@@ -393,9 +422,10 @@ fn the_design_for_the_dla_16_has_16_inputs_and_says_so() {
         // the rest is the DLA-32 Plus's release design
         let other = super::fast_needed(pattern, calibrated);
         assert_eq!(report.modes[..], other.modes[..3]);
+        assert_eq!(report.packs[..], other.packs[..3]);
         let features = Features { model: other.features.model, ..report.features };
-        let (name, modes) = (other.name.clone(), other.modes.clone());
-        assert_eq!(Report { name, modes, inputs: 32, features, ..report }, other);
+        let (name, modes, packs) = (other.name.clone(), other.modes.clone(), other.packs.clone());
+        assert_eq!(Report { name, modes, packs, inputs: 32, features, ..report }, other);
     }
 }
 
