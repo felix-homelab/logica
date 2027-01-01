@@ -319,7 +319,9 @@ written go back into the cache, which from then on pushes out only items already
 and the store records why (`write_failure`). Reads go on working; the next data is refused with that
 reason, so the engine ends the capture `aborted`, with the reason in `failure`. A channel that ran
 ahead of the others when a capture failed is cut back to the last sample every channel has
-(`finish_cut`), so the capture is finished, readable and can be saved to another disk.
+(`finish_cut`), so the capture is finished, readable and can be saved to another disk. The engine
+alone words `failure`: why, then that what was captured is kept if anything is, then after `Detail:`
+the technical part for reports, where there is one; the window and the notes add nothing to it.
 
 **Dropping the oldest chunks** (a ring capture, ADR 0018): `drop_before` drops whole chunks at the
 head of every channel, as far as all of them completed theirs. They become one quiet run from

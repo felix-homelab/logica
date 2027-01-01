@@ -144,19 +144,19 @@ fn a_device_error_mid_capture_is_a_failure_with_its_reason_and_the_data_kept() {
     let id = o["id"].as_str().unwrap().to_string();
     let c = summary(&mut e, &id);
     assert_eq!(c["state"], "aborted");
-    assert_eq!(c["failure"], "The cable came loose.");
+    assert_eq!(c["failure"], "The cable came loose. What was captured until then is kept.");
     assert_eq!(c["sampleCount"], 1_000, "what arrived is kept");
     let notes = c["notes"].to_string();
     assert!(notes.contains("failed after 1000 samples"), "{notes}");
     // the event says it ended early (as before) and why
     let Event::CaptureDone { stopped, failure, samples, .. } = done(&rx, &id) else { unreachable!() };
     assert!(stopped);
-    assert_eq!(failure.as_deref(), Some("The cable came loose."));
+    assert_eq!(failure.as_deref(), Some("The cable came loose. What was captured until then is kept."));
     assert_eq!(samples, 1_000);
     let json =
         serde_json::to_value(Event::CaptureDone { capture: id, samples, stopped, failure, limit: None })
             .unwrap();
-    assert_eq!(json["failure"], "The cable came loose.");
+    assert_eq!(json["failure"], "The cable came loose. What was captured until then is kept.");
 }
 
 #[test]
@@ -170,11 +170,11 @@ fn a_driver_that_panics_mid_capture_is_a_failure_with_the_data_kept() {
     assert_eq!(c["state"], "aborted");
     let why =
         "The device driver stopped unexpectedly, so the device was disconnected. Connect it again to use it.";
-    assert_eq!(c["failure"], why);
+    assert_eq!(c["failure"], format!("{why} What was captured until then is kept."));
     assert_eq!(c["sampleCount"], 1_000, "what arrived is kept");
     let Event::CaptureDone { stopped, failure, .. } = done(&rx, &id) else { unreachable!() };
     assert!(stopped);
-    assert_eq!(failure.as_deref(), Some(why));
+    assert_eq!(failure.as_deref(), Some(format!("{why} What was captured until then is kept.").as_str()));
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn a_failure_is_saved_and_read_back_and_a_stop_leaves_none() {
     let opened = run(&mut e, "file.open", json!({ "path": path }));
     let c = &opened["capture"];
     assert_eq!(c["state"], "aborted");
-    assert_eq!(c["failure"], "The cable came loose.");
+    assert_eq!(c["failure"], "The cable came loose. What was captured until then is kept.");
 
     // a capture stopped by the person has none, in the summary or the event
     let rx = e.subscribe();
@@ -238,7 +238,7 @@ fn a_failure_while_one_channel_ran_ahead_ends_readable_and_saveable() {
     run(&mut e, "capture.close", json!({ "capture": id }));
     let opened = run(&mut e, "file.open", json!({ "path": path }));
     assert_eq!(opened["capture"]["sampleCount"], 1_000);
-    assert_eq!(opened["capture"]["failure"], "The cable came loose.");
+    assert_eq!(opened["capture"]["failure"], "The cable came loose. What was captured until then is kept.");
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -308,7 +308,11 @@ fn a_full_disk_ends_the_capture_readable_and_saveable() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     };
     let failure = failure.expect("a failure");
-    assert!(failure.contains("Could not write chunk") && failure.contains("kept in memory"), "{failure}");
+    assert!(
+        failure.contains("Could not write chunk")
+            && failure.ends_with("Save the capture to another disk. What was captured until then is kept."),
+        "{failure}"
+    );
     let c = summary(&mut e, &id);
     assert_eq!(c["state"], "aborted");
     assert!(!c["notes"].to_string().contains("could not be finished"), "{c}");
