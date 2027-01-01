@@ -7,40 +7,43 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 ### Added
 
-- **The PWM outputs of a FNIRSI DLA with Logica's firmware can be changed while a capture runs**, as
-  with FNIRSI's firmware. It takes a version of the firmware after 0.1.0. With 0.1.0 a change during
-  a capture is refused, as before, and the message now says that nothing was changed and what to do.
-  If the analyser does not confirm a change, every output is switched off and the capture says so.
-  (#474)
-- On macOS, and on Linux when Logica does not run as an AppImage, Logica says when there is a newer
-  version and links to the download page. (#482)
-- Logica says when GitHub has newer firmware for your DLA-32 Plus or DLA-16 Plus that runs Logica's
-  firmware, shows what is new, and on "Download…" fetches it and shows what it would write; nothing
-  is written until you confirm. It takes only a release signed with the maintainer's key, sends
-  nothing about you or your analyser, and the setting "Check for updates" switches it off. (#479, #480)
 - With Logica's firmware on a DLA-16 Plus the threshold can be chosen from -5.1 V to +5.1 V, and is
   1.6 V when none is chosen. Before, it stayed at about 0.9 V. It rests on a measurement from 0.99 to
   2.01 V on one analyser; other voltages are calculated. (#469)
+- **The PWM outputs of a FNIRSI DLA with Logica's firmware can be changed while a capture runs**, as
+  with FNIRSI's firmware. This needs a DLA firmware newer than 0.1.0, which is not released yet.
+  With 0.1.0 a change during a capture is refused, as before, and the message now says that nothing
+  was changed and what to do. If the analyser does not confirm a change, every output is switched
+  off and the capture says so. (#474)
+- Logica says when GitHub has newer firmware for your DLA-32 Plus or DLA-16 Plus that runs Logica's
+  firmware, shows what is new, and on "Download…" fetches it and shows what it would write; nothing
+  is written until you confirm. It takes only a release signed with the maintainer's key and sends
+  nothing about you or your analyser. The setting "Check for updates" switches it off. (#479, #480)
+- On macOS, and on Linux when Logica does not run as an AppImage, Logica says when there is a newer
+  version of itself and links to the download page. The setting "Check for updates" switches this off
+  too. (#482)
 
 ### Changed
 
-- The firmware dialog says "Logica's firmware 0.1.1", not "Logica 0.1.1", where the number could be
-  taken for the app's, and says how long writing the FPGA image took in a test instead of that it
-  had never been tried. (#483)
-- Installing Logica's firmware on a DLA-16 Plus no longer asks for a tick of its own and does not
-  call that model's package experimental beyond what holds for both. The dialog says what was tried
-  there: a trial build ran on one analyser; a release's own package has not. (#475)
 - The DLA-16 Plus is supported with Logica's firmware, and the app and the documents no longer call
   the firmware or the bootloader experimental. They still say what installing the bootloader erases
   for good and what was tried on which model. (#475)
+- Installing Logica's firmware on a DLA-16 Plus no longer asks for a tick of its own, and the dialog
+  no longer calls that model's package more experimental than the DLA-32 Plus's. It says what was
+  tried there: a trial build ran on one analyser; a release's own package has not. (#475)
+- The firmware dialog names the firmware's version as that of the firmware, for example "Logica's
+  firmware 0.1.0" rather than "Logica 0.1.0", which read as the app's. It also says how long writing
+  the FPGA image took in a test, instead of that it had never been tried. (#483, #495)
 
 ### Fixed
 
-- When a block of samples arrives damaged inside a DLA that runs a version of Logica's firmware after
-  0.1.0, the error says so, instead of "the capture design stopped sending". A capture whose USB stream
-  fails also keeps the last samples that had already arrived. (#487)
+- When a block of samples arrives damaged inside a DLA with firmware newer than 0.1.0 (not released
+  yet), the error says so, instead of "the capture design stopped sending". A capture whose USB
+  stream fails also keeps the last samples that had already arrived. (#487)
 
 ## [0.4.0] - 2026-12-30
 
@@ -449,7 +452,8 @@ structure, with a fresh history.
   too, so the next capture no longer starts with its tail, and reopening the analyser right after
   closing it retries the interface claim. (#8)
 
-[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/felix-homelab/logica/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/felix-homelab/logica/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/felix-homelab/logica/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/felix-homelab/logica/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/felix-homelab/logica/compare/v0.2.0...v0.3.0
