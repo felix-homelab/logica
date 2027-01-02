@@ -232,6 +232,49 @@ impl Changes {
         u64::from(self.words) * u64::from(32 / width.bits())
     }
 
+    /// Whether a quarter of the words or more change: such a block is less work as words than
+    /// as runs.
+    pub(in crate::packed) const fn dense(&self) -> bool {
+        self.count > 0 && self.count * 4 >= self.words as usize
+    }
+
+    /// Appends the samples as whole words, as a plain block would hold them.
+    pub(in crate::packed) fn words_into(&self, width: Width, out: &mut Vec<u32>) {
+        if self.words == 0 {
+            return;
+        }
+        let start = out.len();
+        out.resize(start + self.words as usize, 0);
+        let words = &mut out[start..];
+        match (width, self.apart) {
+            (Width::W4, 1) => self.undo::<1>(words),
+            (Width::W4, 2) => self.undo::<2>(words),
+            (Width::W4, _) => self.undo::<4>(words),
+            (Width::W8, _) => self.undo::<8>(words),
+            (Width::W16, _) => self.undo::<16>(words),
+            (Width::W32, _) => self.undo::<32>(words),
+        }
+    }
+
+    /// The block's words into `words`, which has one for each. `APART` are the bits between a
+    /// sample and the one it is compared with.
+    fn undo<const APART: u32>(&self, words: &mut [u32]) {
+        let (mut last, mut next) = (self.first, 1);
+        words[0] = last;
+        for &(place, change) in &self.changes[..self.count] {
+            let place = place as usize;
+            if place > next {
+                // the words without a change: every sample is the last one before
+                last = repeated(last, APART);
+                words[next..place].fill(last);
+            }
+            last = undone(change, last, APART);
+            words[place] = last;
+            next = place + 1;
+        }
+        words[next..].fill(repeated(last, APART));
+    }
+
     /// Hands the samples on as runs, the first at `index`. Two runs that follow each other have
     /// different values.
     pub(in crate::packed) fn hand_out<F: FnMut(Run) + ?Sized>(&self, width: Width, index: u64, sink: &mut F) {

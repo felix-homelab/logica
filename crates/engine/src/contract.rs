@@ -205,6 +205,10 @@ pub enum Event {
     ViewChanged { capture: String, actor: Actor },
     #[serde(rename = "lease.changed")]
     LeaseChanged { device: String, holder: Option<Actor> },
+    /// Which inputs a connected analyser holds HIGH, after connecting and whenever that changed
+    /// (`device.list` has it too).
+    #[serde(rename = "device.inputs")]
+    DeviceInputs { device: String, held: Vec<u32> },
     #[serde(rename = "device.disconnected")]
     DeviceDisconnected { device: String },
     /// How far `firmware.update` is: what it is doing, and the bytes written of all it writes.

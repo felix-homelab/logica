@@ -53,6 +53,10 @@ const CLOCKS_APART: f64 = 1e-4;
 /// sample, and not less than this time, which the board's and the inputs' own changes stay far below.
 const JUMP_SAMPLES: f64 = 0.6;
 const JUMP_NS: f64 = 8.0;
+/// Edges behind a place from which the clocks' rate is good enough to tell such a shift from drift. The
+/// first place is that of a few edges: 10 ns off, and the rate over a tenth of a second is off by 0.1 ppm,
+/// which looks like a shift of 8 ns every tenth of a second.
+const PLACE_EDGES: f64 = 64.0;
 /// How far apart the bench's clocks are, about: the edges' rounding goes round once in 1 / this samples.
 const CLOCKS_BEAT: f64 = 1e-5;
 /// The steps of a loop judged at once while everything is right.
@@ -291,8 +295,12 @@ pub struct Checker {
     k0: f64,
     t0: f64,
     p: f64,
+    /// `p` before the last window: a shift that falls into that window has bent the rate measured with it.
+    p_before: f64,
     /// The steps the rate was last measured over.
     rate_over: f64,
+    /// Whether that was from a place of enough edges ([`PLACE_EDGES`]).
+    rate_sure: bool,
     anchors: VecDeque<(f64, f64, f64)>,
     window: u64,
     window_from: u64,
@@ -378,7 +386,9 @@ impl Checker {
             k0: 0.0,
             t0: 0.0,
             p: nominal,
+            p_before: nominal,
             rate_over: 0.0,
+            rate_sure: false,
             anchors: VecDeque::new(),
             window: 8,
             window_from: 0,
@@ -564,6 +574,32 @@ impl Checker {
         self.sure_from = k + (2.0 / CLOCKS_BEAT / self.nominal) as u64;
     }
 
+    /// Looks for a shift smaller than the tolerance: every edge is still in place, but not their mean. A
+    /// window it falls into shows a part of it, and the next one the rest. Both the place and the window,
+    /// of `steps` steps with `enough_edges`, must be means over the rounding's rounds. Names the shift and
+    /// starts over from where the edges are now.
+    fn jumped(&mut self, steps: u64, enough_edges: bool) -> bool {
+        let off = self.sum_off / self.summed as f64;
+        let known = self.confirmed
+            && self.rate_over >= self.pattern.step_hz as f64 / 10.0
+            && self.rate_sure
+            && enough_edges
+            && self.window_from >= self.sure_from
+            && steps as f64 * self.nominal * CLOCKS_BEAT >= 2.0;
+        if self.round.is_empty() || !known {
+            return false;
+        }
+        let shift = off + std::mem::replace(&mut self.off_before, off);
+        if shift.abs() <= (JUMP_NS * 1e-9 * self.rate_hz).max(JUMP_SAMPLES) {
+            return false;
+        }
+        let at = self.time(self.k) + off;
+        self.shifted(at, shift);
+        self.p = self.p_before;
+        self.anchor(self.k, at);
+        true
+    }
+
     /// Moves the anchor to the middle of the window's edges, and measures the rate against an
     /// anchor several windows back.
     fn fit(&mut self) {
@@ -571,33 +607,21 @@ impl Checker {
             return;
         }
         let k = self.sum_k / self.summed as f64;
-        // a shift smaller than the tolerance: every edge is still in place, but not their mean. A window it
-        // falls into shows a part of it, and the next one the rest. Both the place and the window must be
-        // means over the rounding's rounds
-        let off = self.sum_off / self.summed as f64;
-        let enough = self.pattern.step_hz as f64 / 10.0;
-        let known = self.confirmed
-            && self.rate_over >= enough
-            && self.summed * 4 >= self.window
-            && self.window_from >= self.sure_from
-            && self.window as f64 * self.nominal * CLOCKS_BEAT >= 2.0;
-        if !self.round.is_empty() && known {
-            let shift = off + std::mem::replace(&mut self.off_before, off);
-            if shift.abs() > (JUMP_NS * 1e-9 * self.rate_hz).max(JUMP_SAMPLES) {
-                let at = self.time(self.k) + off;
-                self.shifted(at, shift);
-                self.anchor(self.k, at);
-                return;
-            }
+        if self.jumped(self.window, self.summed * 4 >= self.window) {
+            return;
         }
+        let enough = self.pattern.step_hz as f64 / 10.0;
         let t = self.time(0) + k * self.p + self.sum_off / self.summed as f64;
-        if let Some(&(old_k, old_t, _)) = self.anchors.front()
-            // a short stretch does not undo what a long one said
+        self.p_before = self.p;
+        if let Some(&(old_k, old_t, old_edges)) = self.anchors.front()
+            // a short stretch does not undo what a long one said, nor a place of a few edges one of many
+            && (old_edges >= PLACE_EDGES || !self.rate_sure)
             && k - old_k > (self.pattern.step_hz as f64 / 10.0).min(self.rate_over).max(4.0)
             && (k - old_k) * self.nominal * CLOCKS_APART > 4.0
         {
             self.rate_over = k - old_k;
             self.p = (t - old_t) / (k - old_k);
+            self.rate_sure = old_edges >= PLACE_EDGES;
         }
         (self.k0, self.t0) = (k, t);
         self.anchors.push_back((k, t, self.summed as f64));
@@ -637,6 +661,9 @@ impl Checker {
         (self.sum_k, self.sum_off, self.summed) = (0.0, 0.0, 0);
     }
 
+    /// Judges all steps that lie `lag` behind what is known. With a lag there is more to come, and it
+    /// waits rather than judge single steps what it would judge together with that: the fit moves at
+    /// the steps it is reached at, so the result would depend on the pieces the capture came in.
     fn judge(&mut self, lag: u64) {
         if !self.started {
             self.started = self.begin();
@@ -647,7 +674,12 @@ impl Checker {
                 break;
             }
             if !self.stretch(lag) {
-                self.skip_held(lag);
+                // the next piece may bring the rest of the stretch, or of the silence
+                let short = self.skip_held(lag) || (self.may_stretch() && !self.stretch_known(lag));
+                if short && lag > 0 {
+                    self.minute();
+                    break;
+                }
                 self.step();
             }
             self.minute();
@@ -660,15 +692,7 @@ impl Checker {
     fn stretch(&mut self, lag: u64) -> bool {
         let (from, to) = (self.k, self.k + STRETCH);
         let ends = self.time(to) - self.p / 2.0;
-        if self.round.is_empty()
-            || !self.confirmed
-            || self.bad > 0
-            || self.good < 2
-            || self.silence.is_some()
-            || !from.is_multiple_of(STRETCH)
-            || from < self.settled_from.max(1)
-            || ends + self.p * (lag as f64 + 1.0) >= self.end as f64
-        {
+        if !self.may_stretch() || !self.stretch_known(lag) {
             return false;
         }
         let round_at = self.time(from - from % LOOP_STEPS);
@@ -733,21 +757,40 @@ impl Checker {
         true
     }
 
+    /// Whether the next steps are of the kind judged at once.
+    fn may_stretch(&self) -> bool {
+        !self.round.is_empty()
+            && self.confirmed
+            && self.bad == 0
+            && self.good >= 2
+            && self.silence.is_none()
+            && self.k.is_multiple_of(STRETCH)
+            && self.k >= self.settled_from.max(1)
+    }
+
+    /// Whether all of the next stretch lies `lag` behind what is known.
+    fn stretch_known(&self, lag: u64) -> bool {
+        let ends = self.time(self.k + STRETCH) - self.p / 2.0;
+        ends + self.p * (lag as f64 + 1.0) < self.end as f64
+    }
+
     /// Goes to the step of the next edge while the levels are held for certain: the steps between say no more.
     /// With drops one after the other most steps are of this kind, and judging them slower than they come
     /// would itself hold the stream up.
-    fn skip_held(&mut self, lag: u64) {
+    /// True when the silence goes on past what is known, `lag` behind: the next edge is not seen yet.
+    fn skip_held(&mut self, lag: u64) -> bool {
         if self.round.is_empty() || self.silence.as_ref().is_none_or(|silence| silence.due < HELD_AT_LEAST) {
-            return;
+            return false;
         }
         let known = self.end as f64 - self.p * lag as f64;
         let next = bits(self.wired).filter_map(|n| self.queues[n].front()).min();
+        let open = next.is_none_or(|&edge| edge as f64 >= known);
         let next = next.map_or(known, |&edge| known.min(edge as f64));
         // the last step that ends before it, less one for rounding
         let to = ((next - self.t0) / self.p + self.k0 - 0.5).floor() as u64;
         let to = to.saturating_sub(1);
         if to <= self.k {
-            return;
+            return open;
         }
         // the silence lasts to the last edge missing
         let due = (self.k..to).rev().take(LOOP_STEPS as usize).find(|&k| self.changes(k) & self.wired != 0);
@@ -759,6 +802,7 @@ impl Checker {
         }
         self.steps += to - self.k;
         self.k = to;
+        open
     }
 
     /// Judges step `k` on every wired input.
@@ -1162,6 +1206,11 @@ impl Checker {
     /// Judges what is left and sums up. `reported` is what the analyser said it dropped.
     pub fn finish(&mut self, reported: Reported) -> Verdict {
         self.judge(0);
+        // the window the signal ends in is not full: what it shows of a shift would otherwise go unsaid
+        if self.summed > 0 {
+            let enough = self.summed as f64 >= PLACE_EDGES;
+            self.jumped(self.k - self.window_from, enough);
+        }
         if let Some(silence) = self.silence.take() {
             if silence.due >= HELD_AT_LEAST {
                 self.pending.hold(&silence);

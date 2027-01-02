@@ -28,7 +28,7 @@ use crate::state::Capture;
 
 /// How long a poll takes in device data at least, if there is any. It takes in for as long again
 /// as commands have run since ([`Away`]), so that what the device brings catches up.
-const POLL_BUDGET: Duration = Duration::from_millis(25);
+pub(crate) const POLL_BUDGET: Duration = Duration::from_millis(25);
 
 /// The longest a poll takes in device data, so that a device faster than this computer does not
 /// keep commands waiting for good (the stop among them).
@@ -183,6 +183,8 @@ pub struct OpenDevice {
     pub outputs: Vec<Output>,
     /// Where output settings go while a capture holds the device.
     pub output_queue: Option<OutputQueue>,
+    /// The inputs the analyser holds HIGH (`cmd::held`); `None` when the device cannot tell.
+    pub held: Option<Vec<u32>>,
 }
 
 /// How long the end of a capture waits for its decoders. Those that need longer go on with every
@@ -220,7 +222,7 @@ pub struct Running {
     pub title: String,
     pub source: Source,
     pub stop: StopSignal,
-    pub handle: JoinHandle<RunResult>,
+    pub handle: JoinHandle<HandedBack>,
     pub(crate) intake: crate::intake::Handle,
     /// Samples asked for, for the progress fraction.
     pub samples: Sample,
@@ -240,10 +242,16 @@ pub struct Running {
     pub limit: Option<LimitReached>,
     /// A ring capture: how much of the newest part it keeps.
     pub(crate) keep: Option<crate::cmd::devices::CaptureKeep>,
+    /// The view the capture was given when it began, as `(from, to)`. If it still has it when it
+    /// ends, nobody has set one, and it then shows all that is kept.
+    pub(crate) opened: Option<(Sample, Sample)>,
 }
 
 /// The devices back, by id, and how the capture went.
 pub type RunResult = (Vec<(String, Box<dyn Device>)>, Result<RunOutcome, String>);
+/// What a capture's thread ends with: the devices it has set aside for the engine to take back,
+/// by id, and how the capture went.
+pub type HandedBack = (Vec<String>, Result<RunOutcome, String>);
 
 /// How many history entries the engine keeps; older ones can no longer be undone.
 pub const HISTORY_LIMIT: usize = 10_000;
@@ -279,6 +287,12 @@ pub struct Engine {
     pub(crate) meter: Arc<Meter>,
     revision: u64,
     next_id: u64,
+    /// Set once the program quits ([`Engine::shut_down`]).
+    pub(crate) ending: crate::end::Ending,
+    /// Captures to keep because it quits.
+    pub(crate) quit_ended: Vec<String>,
+    /// The ring captures, whose working file is several files.
+    pub(crate) rings: BTreeSet<String>,
 }
 
 /// What begins the technical part of why a capture failed, which comes last, for reports.
@@ -340,6 +354,9 @@ impl Engine {
         if cfg.usb {
             drivers.push(Box::new(logica_fnirsi_dla::FnirsiDlaEngineDriver));
         }
+        if let Some(dir) = &cfg.data_dir {
+            crate::cmd::files::clear_unfinished(&dir.join("kept"));
+        }
         Engine {
             cfg,
             registry: logica_protocols::registry(),
@@ -362,6 +379,9 @@ impl Engine {
             meter: Arc::default(),
             revision: 0,
             next_id: 1,
+            ending: Default::default(),
+            quit_ended: Vec::new(),
+            rings: BTreeSet::new(),
         }
     }
 
@@ -840,7 +860,7 @@ impl Engine {
 
     /// Brings `r`'s capture up to what its intake has: the news, waiting up to `wait` for some,
     /// then the newest view, the live decoders and the progress.
-    fn pump(&mut self, r: &mut Running, wait: Duration) {
+    pub(crate) fn pump(&mut self, r: &mut Running, wait: Duration) {
         let mut wait = wait;
         while !r.ended
             && let Some(n) = r.intake.next(wait)
@@ -929,6 +949,7 @@ impl Engine {
             meta.notes.push(Note { level: NoteLevel::Info, message: k.describe() });
         }
         self.add_capture(r.capture.clone(), meta, store, None, false);
+        r.opened = self.captures.get(&r.capture).map(|c| (c.view.from, c.view.to));
         if let (Some(k), Ok(c)) = (&r.keep, self.capture_mut(&r.capture)) {
             let on = k.whole_packets.unwrap_or(false);
             c.whole_packets = Some(crate::starts::WholePackets { on, starts: Vec::new() });
@@ -1135,11 +1156,13 @@ impl Engine {
         self.ring(&r, true);
         let rest = Rest { capture: r.capture.clone(), slice: r.slice };
         // a panic took the devices with it: their handles never come back
-        let (devices, result) = r.handle.join().unwrap_or_else(|_| {
+        let (back, result) = r.handle.join().unwrap_or_else(|_| {
             let outputs = r.devices.iter().filter_map(|id| self.devices.get(id));
             let outputs = outputs.map(|d| d.outputs.len()).sum();
             (Vec::new(), Err(driver_lost(outputs)))
         });
+        let devices: Vec<(String, Box<dyn Device>)> =
+            back.into_iter().filter_map(|id| self.ending.take(&id).map(|d| (id, d))).collect();
         for id in &r.devices {
             if !devices.iter().any(|(d, _)| d == id)
                 && let Some(d) = self.devices.remove(id)
@@ -1168,17 +1191,35 @@ impl Engine {
             self.changed();
             return Some(why);
         }
+        if self.ending.began() {
+            self.quit_ended.push(r.capture.clone());
+        }
         match result {
             Ok(outcome) => {
                 let failed = r.failed.clone();
                 self.end_live(rest, wait, Some(outcome.samples), outcome.stopped, failed, r.limit.clone());
+                self.show_whole(&r.capture, r.opened);
+                // after the capture is said to be done, as a look takes a moment
+                crate::cmd::held::after_capture(self, &r.capture, &r.devices);
             }
             Err(e) => {
                 let failed = Some(r.failed.clone().unwrap_or(e));
-                self.end_live(rest, wait, None, true, failed, r.limit.clone())
+                self.end_live(rest, wait, None, true, failed, r.limit.clone());
+                self.show_whole(&r.capture, r.opened);
             }
         }
         None
+    }
+
+    /// Shows all that is kept of a capture that ended with the view it was `opened` with: it began
+    /// before there was data to show, or with only the first of it.
+    fn show_whole(&mut self, capture: &str, opened: Option<(Sample, Sample)>) {
+        if let Some(c) = self.captures.get_mut(capture)
+            && opened == Some((c.view.from, c.view.to))
+        {
+            c.view.from = c.store.first_sample();
+            c.view.to = c.store.sample_count();
+        }
     }
 
     /// Ends a capture that began: the store is finished at its end and the state says whether it is

@@ -46,6 +46,51 @@ the host by long poll (`nextEvents`), so the engine's threads never call into Ja
 window and the engine process talk over a `MessagePort`, so command traffic does not pass through
 the main process.
 
+### Quitting
+
+Every way out of the app (menu and shortcut, the last window closed, the system shutting down or
+logging out, and the quit after which an update is installed) ends the engine in order before its
+process is ended: main sends the engine process a message of its own, not a command. It has two
+steps.
+
+First (`Engine::shut_down`, 2.5 s; main ends the process after 3 s without an answer, so a device
+that does not answer or a long command cannot keep the app open) the engine:
+
+- asks every capture to stop, also one that a command waits for, and from then on starts no
+  capture and connects no device;
+- switches off the outputs that were on and closes the devices, each on a thread of its own.
+
+Then, with every device closed, it saves (`Engine::keep_captures`) into `kept/` in the folder of
+working captures each capture that was running, and each the person was told is kept when the app
+asked about unsaved changes, should it have ended while the question was open. A capture without a
+sample is not saved. A working file is completed and moved there. A ring capture's working file is
+several files, so it is copied, under a temporary name that the next start removes if the copy was
+cut off; that takes as long as writing it does and needs the room on the disk. `.lacap` is one
+file, so it cannot name those several without a change of the format. The working files are
+removed once the copy is there. Saving has no time limit: after half a second a window says that
+the capture is being saved, and closing it quits without it. If a capture cannot be saved, the app
+says so before it ends.
+
+A save or an export that is under way when the app quits is waited for in the same way, with the
+same window, before the devices are closed. Their outputs do not wait for it: the captures stop
+at once, and the outputs that are on go off within a moment, as the engine keeps those devices
+where they can be reached without its lock, during any command that can take long and from the
+end of a capture until the engine takes the device back.
+
+What a ring capture of an earlier run left in the folder of working captures (`c1.lacap.1` and on,
+with its `c1.lacap`) is removed when the app starts. Only the one app that holds the data folder
+does that; a windowless engine works in a temporary folder.
+
+A note beside each saved file stays until the app has listed it under Recent, at the end of the
+quit or else at the next start. The files in `kept/` stay until the person deletes them.
+
+While firmware is written, closing the window or quitting asks first, as it cuts the update off.
+On Windows a shutdown or log-off closes no window: the engine gets the same message, and the time
+Windows leaves.
+
+`logica mcp --headless` takes the first step when its agent leaves and on Ctrl-C, SIGTERM or
+SIGHUP. It keeps no captures, which lie in a temporary folder.
+
 ### Shared session
 
 The window and every agent attach to the same engine session. A capture an agent starts appears in
@@ -66,7 +111,8 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
   error says it is gone. An entry is a few small JSON values and holds no capture data; measured
   in a soak, one costs about 1.8 KB, so a full history holds about 20 MB (older engines, before
   the cap, grew by that much per 550 entries without end).
-- Hardware commands (`device.configure`, `capture.start`, `output.*`) need the device's lease. The
+- Hardware commands (`device.configure`, `capture.start`, `output.*`, `device.checkInputs`,
+  `device.reload`) need the device's lease. The
   first actor to use a device holds it; others get a clear "in use by …" error. The person can take
   the lease at any time. Analysis state has no locks: last writer wins, visible and undoable.
 - A driver that panics during a capture leaves no handle to use. The engine disconnects the device
@@ -78,6 +124,16 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
   The engine asks after a failure, before `device.connect` and `device.configure` use the handle, and at
   `device.list`. It then closes the handle, frees the lease and sends `device.disconnected`, and the next
   connect opens the device anew.
+- A DLA with Logica's firmware can hold inputs HIGH whatever is on their wires (#449). A driver that
+  can tell says which (`Device::held_inputs`; for the DLA, 1 ms of every input at the highest
+  threshold, about 9 V, so a signal above that looks the same), and the device list has them
+  (`heldInputs`, event `device.inputs`). The engine asks once when connecting, and after a capture
+  only when an enabled input stayed HIGH from start to end and is held by what it knows (or it knows
+  nothing): a healthy input does not become held while the analyser keeps its supply, and a held one
+  that reads LOW or shows an edge is free without asking. `device.checkInputs` asks on request.
+  `device.reload` loads the FPGA's design anew, which frees held inputs whose wires are off or LOW,
+  switches every output off, leaves threshold and settings as they were, and asks again. Neither runs
+  during a capture. One that fails leaves the list as it was and says so. Reloading writes nothing to flash, so it is no `firmware` command.
 
 ## Repository layout
 
@@ -172,7 +228,7 @@ with what the store counts it holds (`CaptureStore::resident_bytes`, the cache's
   with neither is a stop by the person), `capture.limit` (the capture guard's warning
   and end, ADR 0018), `decoder.updated`
   and `analog.updated` (also on undo, redo, open and close), `view.changed`, `lease.changed`,
-  `device.disconnected`, `command.executed`, and `state.changed`, which tells a window to read the
+  `device.disconnected`, `device.inputs`, `command.executed`, and `state.changed`, which tells a window to read the
   session again after any recorded command, undo, redo or lease change.
 - Versioned: `apiVersion` ("major.minor") in the handshake; additive changes only within a major
   version.

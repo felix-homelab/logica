@@ -327,3 +327,51 @@ fn a_full_disk_ends_the_capture_readable_and_saveable() {
     assert_eq!(opened["capture"]["sampleCount"].as_u64(), Some(n));
     std::fs::remove_dir_all(&elsewhere).ok();
 }
+
+/// Takes the capture's data in until there is some.
+fn some_data(e: &mut Engine, id: &str) {
+    let started = std::time::Instant::now();
+    // the capture is listed only once it has begun
+    let count = |e: &mut Engine| {
+        let s = run(e, "session.get", json!({}));
+        let c = s["captures"].as_array().unwrap().iter().find(|c| c["id"] == id);
+        c.and_then(|c| c["sampleCount"].as_u64()).unwrap_or(0)
+    };
+    while count(e) < 1_000 {
+        assert!(started.elapsed().as_secs() < 30, "no data");
+        e.poll();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_capture_nobody_moved_the_view_of_ends_showing_all_of_it() {
+    // issue #519: the view stayed as the capture began, mostly empty
+    let mut e = engine();
+    configure(&mut e, "synthetic/mix", 1_000_000);
+    let o = run(&mut e, "capture.start", json!({ "device": "synthetic/mix" }));
+    let c = summary(&mut e, o["id"].as_str().unwrap());
+    assert_eq!((&c["view"]["from"], &c["view"]["to"]), (&json!(0), &json!(1_000_000)), "{c}");
+
+    // and one stopped, which shows all that was captured until then
+    configure(&mut e, "synthetic/mix", 1 << 52);
+    let o = run(&mut e, "capture.start", json!({ "device": "synthetic/mix", "wait": false }));
+    let id = o["id"].as_str().unwrap().to_string();
+    some_data(&mut e, &id);
+    run(&mut e, "capture.stop", json!({ "device": "synthetic/mix" }));
+    let c = summary(&mut e, &id);
+    assert_eq!((&c["view"]["from"], &c["view"]["to"]), (&json!(0), &c["sampleCount"]), "{c}");
+}
+
+#[test]
+fn a_view_set_while_capturing_stays_when_the_capture_ends() {
+    let mut e = engine();
+    configure(&mut e, "synthetic/mix", 1 << 52);
+    let o = run(&mut e, "capture.start", json!({ "device": "synthetic/mix", "wait": false }));
+    let id = o["id"].as_str().unwrap().to_string();
+    some_data(&mut e, &id);
+    run(&mut e, "view.set", json!({ "capture": id, "from": 100, "to": 900 }));
+    run(&mut e, "capture.stop", json!({ "device": "synthetic/mix" }));
+    let c = summary(&mut e, &id);
+    assert_eq!((&c["view"]["from"], &c["view"]["to"]), (&json!(100), &json!(900)), "{c}");
+}

@@ -249,7 +249,7 @@ pub const fn holds_changes(block: &Block) -> bool {
 }
 
 /// The words of a block that holds its samples as they are, `None` for one of runs or changes: what
-/// to do with a block that a decoder took and left as it is ([`Sequencer::leaving_plain`]).
+/// to do with a plain block that a decoder took.
 pub fn plain_words(block: &Block) -> Option<&[u32]> {
     if block[0] & 0xFF & (FLAG_RUNS | !FLAGS_KNOWN) != 0 {
         return None;
@@ -843,6 +843,31 @@ impl fmt::Display for PackedError {
     }
 }
 
+/// A block of changes read before its turn. Reading one needs nothing of the blocks before it,
+/// and is most of the work of a busy stream, so blocks can be read on several threads and then
+/// taken in order ([`Sequencer::frame_ahead`]).
+pub struct Ahead {
+    changes: Changes,
+    result: Result<(), &'static str>,
+}
+
+impl Ahead {
+    pub const fn new() -> Self {
+        Self { changes: Changes::new(), result: Ok(()) }
+    }
+
+    /// Reads `block`, which says that it holds changes ([`holds_changes`]), of a stream of `width`.
+    pub fn read(&mut self, block: &Block, width: Width) {
+        self.result = self.changes.read(block, width);
+    }
+}
+
+impl Default for Ahead {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Reads the stream block by block.
 pub struct Decoder {
     width: Width,
@@ -860,8 +885,6 @@ pub struct Decoder {
     reads_changes: bool,
     /// Where one is read to.
     changes: Changes,
-    /// Plain blocks are taken without handing on their samples ([`Sequencer::leaving_plain`]).
-    leaves_plain: bool,
 }
 
 impl Decoder {
@@ -882,7 +905,6 @@ impl Decoder {
             held_from: None,
             reads_changes: false,
             changes: Changes::new(),
-            leaves_plain: false,
         }
     }
 
@@ -953,7 +975,7 @@ impl Decoder {
         if block[CRC] != expected {
             return Err(PackedError::Damaged { expected, found: block[CRC] });
         }
-        self.take_whole(block, sink)
+        self.take_whole(block, None, None, sink)
     }
 
     /// [`Decoder::take`] for a block whose mark, version and checksum the caller has checked
@@ -969,12 +991,30 @@ impl Decoder {
         if self.ended {
             return Err(PackedError::Ended);
         }
-        self.take_whole(block, sink)
+        self.take_whole(block, None, None, sink)
     }
 
+    /// [`Decoder::take_checked`] for [`Sequencer::frame_words`] and [`Sequencer::frame_ahead`].
+    fn take_into<F: FnMut(Run) + ?Sized>(
+        &mut self,
+        block: &Block,
+        ahead: Option<&Ahead>,
+        words: Option<&mut Vec<u32>>,
+        sink: &mut F,
+    ) -> Result<Taken, PackedError> {
+        if self.ended {
+            return Err(PackedError::Ended);
+        }
+        self.take_whole(block, ahead, words, sink)
+    }
+
+    /// With `words`, the samples of a block that is cheaper to take as words than as runs (a plain
+    /// block, or a dense block of changes) are appended there and no run is made of them.
     fn take_whole<F: FnMut(Run) + ?Sized>(
         &mut self,
         block: &Block,
+        ahead: Option<&Ahead>,
+        words: Option<&mut Vec<u32>>,
         sink: &mut F,
     ) -> Result<Taken, PackedError> {
         let flags = block[0] & 0xFF;
@@ -992,8 +1032,14 @@ impl Decoder {
             if runs {
                 return Err(PackedError::Malformed("it says that it holds runs and changes at once"));
             }
-            self.changes.read(block, width).map_err(PackedError::Malformed)?;
+            match ahead {
+                Some(ahead) => ahead.result,
+                None => self.changes.read(block, width),
+            }
+            .map_err(PackedError::Malformed)?;
         }
+        // what the block of changes holds: read ahead of its turn, or just now
+        let read = ahead.map_or(&self.changes, |ahead| &ahead.changes);
         // (a block of changes has its own word 254, which was read with it)
         let count = if changes { 0 } else { block[USED] };
         let used = (count & 0xFFFF) as usize;
@@ -1029,7 +1075,7 @@ impl Decoder {
                 })
                 .sum()
         } else if changes {
-            self.changes.samples(width)
+            read.samples(width)
         } else {
             plain_samples as u64
         };
@@ -1078,11 +1124,15 @@ impl Decoder {
                 index += count;
             }
         } else if changes {
-            self.changes.hand_out(width, first, sink);
+            match words {
+                Some(words) if read.dense() => read.words_into(width, words),
+                _ => read.hand_out(width, first, sink),
+            }
             index += held;
         } else {
-            if !self.leaves_plain {
-                runs_of_words(width, payload, plain_samples, index, sink);
+            match (words, plain_words(block)) {
+                (Some(words), Some(plain)) => words.extend_from_slice(plain),
+                _ => runs_of_words(width, payload, plain_samples, index, sink),
             }
             index += held;
         }
