@@ -700,8 +700,19 @@ trigger fires. Then:
 
 - **Block 0 is the 250 words before the trigger's sample**, as runs or plain as they pack, and
   **block 1 begins with that sample** and carries flag bit 5. So index 0 of the capture is 250 words
-  of samples before the trigger, whatever the mode: 250 samples at 32 channels, 8,000 at 1. The
-  first sample that can fire is the one after 250 words.
+  of samples before the trigger, whatever the mode: 250 samples at 32 channels, 8,000 at 1.
+- **The trigger looks from the first of the 32 samples the driver keeps**, 32 samples before 250
+  words have come, so no match of a level with a count of 1 is shown before the one it fired on
+  (issue #491). A sample before those is not looked at. A trigger that fires in those 32 samples has
+  fewer than 250 words before it: block 0 holds the words from the capture's first on (218 at the
+  least), and what the driver shows before the trigger is shorter, by whole words, down to nothing.
+  A condition that is already true when the capture begins is so marked at the first sample shown.
+  Logica 0.4.0 and 0.5.0 place such a capture right, except one of fewer than 33 samples that
+  fires there, whose mark is then at its first sample; later versions place that one right too
+  (#510). Designs up to the DLA firmware 0.1.1 look from 250 words on, so an earlier match can lie
+  in the 32 samples. Simulated ([`sim/early_tb.v`](sim/early_tb.v)), and run on a DLA-32 Plus from
+  the bench on 2027-01-01: on a signal that never rests none of 4,471 captures in the six modes
+  showed an earlier match, where the design of 0.1.0 showed one in 1,942 of 4,858.
 - **Everything from there on is as in a capture without a trigger**: gap-free as long as the link,
   or the memory, takes it.
 - **A stop while it waits** gives the empty last block, number 0, alone. The status says which level
@@ -712,7 +723,7 @@ trigger fires. Then:
 
 [`rtl/trigger_gate.v`](rtl/trigger_gate.v) does this between the words and the packer, whose insides
 it does not know: only the words, `active` and the `in_cut` that begins a block. It keeps the last
-1,024 words in a ring, reads from 250 before the trigger's, and moves every sample by the same
+1,024 words in a ring, reads from 250 before the trigger's (or from the capture's first word when it has fewer), and moves every sample by the same
 number of bits, so that the trigger's is the first of a word. It then has some 400 words to catch up
 on. It hands on at most 15 words in 16 clocks, because the packer writes 256 words for 250 that do
 not pack, and would drop words at one in every clock. At the rates above the plain tops, which the

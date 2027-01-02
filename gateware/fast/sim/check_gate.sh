@@ -25,6 +25,14 @@ said=$(run "$gate")
 echo "the trigger's gate: $said"
 case "$said" in PASS*) ;; *) exit 1 ;; esac
 
+# and that no earlier match is shown before the trigger's mark, also right after arming
+iverilog -g2005 -s early_tb -o "$work/early.vvp" gateware/fast/sim/early_tb.v "$gate" \
+    gateware/fast/rtl/fast_trigger.v gateware/fast/rtl/fast_modes.v gateware/fast/rtl/fast_divide.v \
+    || { echo "FAIL: early_tb does not compile"; exit 1; }
+said=$(vvp -n "$work/early.vvp" | grep -E "^(PASS|FAIL)" || echo "FAIL: it said neither PASS nor FAIL")
+echo "no match before the mark: $said"
+case "$said" in PASS*) ;; *) exit 1 ;; esac
+
 # a fault: what it is, the text it replaces and with what
 fault() {
     local text changed said
@@ -36,8 +44,11 @@ fault() {
     echo "with a fault, $1: $said"
     case "$said" in "FAIL: it "*) exit 1 ;; FAIL*) ;; *) echo "FAIL: the check did not find it"; exit 1 ;; esac
 }
-fault "the cut a word early" "part_here && given == BEFORE[7:0]" "part_here && given == BEFORE[7:0] - 8'd1"
-fault "one word fewer before the trigger" "bit_at[15:5] - BEFORE" "bit_at[15:5] - BEFORE + 11'd1"
+fault "the cut a word early" "part_here && given == ahead" "part_here && given == ahead - 8'd1"
+fault "one word fewer before the trigger" "back[10:0];" "back[10:0] + 11'd1;"
+fault "a read from before the capture" "early ? 11'd0 : back" "1'b0 ? 11'd0 : back"
+fault "a long capture taken for a short one" "!lapped && back[11]" "back[11]"
+fault "it looks only from 250 words on" "sample_bits)) - KEPT;" "sample_bits));"
 fault "a sample of one bit on an odd place" "shift <= bit_at[4:0]" "shift <= {bit_at[4:1], 1'b0}"
 fault "a word in every clock" "(beat != 4'd15 || crowded)" "1'b1"
 fault "a ring that fills up" "waiting >= 11'd768" "1'b0"
