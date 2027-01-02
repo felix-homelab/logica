@@ -99,7 +99,8 @@ end of a capture until the engine takes the device back.
 
 What a ring capture of an earlier run left in the folder of working captures (`c1.lacap.1` and on,
 with its `c1.lacap`) is removed when the app starts. Only the one app that holds the data folder
-does that; a windowless engine works in a temporary folder.
+does that; a windowless engine works in a temporary folder. An ordinary capture's `c1.lacap` that
+was still open at the end stays until a capture gets the same number, which empties it.
 
 A note beside each saved file stays until the app has listed it under Recent, at the end of the
 quit or else at the next start. The files in `kept/` stay until the person deletes them.
@@ -459,6 +460,12 @@ and saving only appends the channel tables, index and footer (ADR 0005,
 [formats/lacap.md](formats/lacap.md)). A channel table has a record per summary: a run of quiet
 chunks is one run record (format 1.1), so a saved file, like memory, follows activity. An opened `.lacap` is read by offset; nothing is unpacked,
 and nothing is written to it until the person saves.
+
+A working file the engine made goes when its capture is closed, with all its segments, and when the
+import it was made for fails: closing cannot be undone, a redo of an import reads the original file,
+and a working file without a save in it cannot be opened. A file that was opened or saved to is the
+person's and stays, also in the data folder. Quitting closes no capture, so the working files of
+those still open stay (see [Quitting](#quitting)).
 
 File access is synchronous positional reads and writes behind `RandomAccess`, so level cursors and
 decoders stay plain sequential code. The window never holds capture data, only what it is drawing.
