@@ -457,8 +457,9 @@ fn mcp(args: &[String]) -> Result<()> {
         .build()
         .map_err(|e| Fail::Failed(format!("The MCP server could not start: {e}.")))?;
     let result = runtime.block_on(logica_mcp::stdio_entry(options));
-    // the engine and its working files are gone before the folder is removed
-    drop(runtime);
+    // the engine and its working files are gone before the folder is removed; after Ctrl-C the
+    // read of stdin is still waiting, and is not waited for
+    runtime.shutdown_timeout(std::time::Duration::from_millis(500));
     drop(work);
     result.map_err(|e| Fail::Failed(e.to_string()))
 }

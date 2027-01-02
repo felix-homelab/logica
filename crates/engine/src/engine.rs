@@ -28,7 +28,7 @@ use crate::state::Capture;
 
 /// How long a poll takes in device data at least, if there is any. It takes in for as long again
 /// as commands have run since ([`Away`]), so that what the device brings catches up.
-const POLL_BUDGET: Duration = Duration::from_millis(25);
+pub(crate) const POLL_BUDGET: Duration = Duration::from_millis(25);
 
 /// The longest a poll takes in device data, so that a device faster than this computer does not
 /// keep commands waiting for good (the stop among them).
@@ -220,7 +220,7 @@ pub struct Running {
     pub title: String,
     pub source: Source,
     pub stop: StopSignal,
-    pub handle: JoinHandle<RunResult>,
+    pub handle: JoinHandle<HandedBack>,
     pub(crate) intake: crate::intake::Handle,
     /// Samples asked for, for the progress fraction.
     pub samples: Sample,
@@ -244,6 +244,9 @@ pub struct Running {
 
 /// The devices back, by id, and how the capture went.
 pub type RunResult = (Vec<(String, Box<dyn Device>)>, Result<RunOutcome, String>);
+/// What a capture's thread ends with: the devices it has set aside for the engine to take back,
+/// by id, and how the capture went.
+pub type HandedBack = (Vec<String>, Result<RunOutcome, String>);
 
 /// How many history entries the engine keeps; older ones can no longer be undone.
 pub const HISTORY_LIMIT: usize = 10_000;
@@ -279,6 +282,12 @@ pub struct Engine {
     pub(crate) meter: Arc<Meter>,
     revision: u64,
     next_id: u64,
+    /// Set once the program quits ([`Engine::shut_down`]).
+    pub(crate) ending: crate::end::Ending,
+    /// Captures to keep because it quits.
+    pub(crate) quit_ended: Vec<String>,
+    /// The ring captures, whose working file is several files.
+    pub(crate) rings: BTreeSet<String>,
 }
 
 /// What begins the technical part of why a capture failed, which comes last, for reports.
@@ -340,6 +349,9 @@ impl Engine {
         if cfg.usb {
             drivers.push(Box::new(logica_fnirsi_dla::FnirsiDlaEngineDriver));
         }
+        if let Some(dir) = &cfg.data_dir {
+            crate::cmd::files::clear_unfinished(&dir.join("kept"));
+        }
         Engine {
             cfg,
             registry: logica_protocols::registry(),
@@ -362,6 +374,9 @@ impl Engine {
             meter: Arc::default(),
             revision: 0,
             next_id: 1,
+            ending: Default::default(),
+            quit_ended: Vec::new(),
+            rings: BTreeSet::new(),
         }
     }
 
@@ -840,7 +855,7 @@ impl Engine {
 
     /// Brings `r`'s capture up to what its intake has: the news, waiting up to `wait` for some,
     /// then the newest view, the live decoders and the progress.
-    fn pump(&mut self, r: &mut Running, wait: Duration) {
+    pub(crate) fn pump(&mut self, r: &mut Running, wait: Duration) {
         let mut wait = wait;
         while !r.ended
             && let Some(n) = r.intake.next(wait)
@@ -1135,11 +1150,13 @@ impl Engine {
         self.ring(&r, true);
         let rest = Rest { capture: r.capture.clone(), slice: r.slice };
         // a panic took the devices with it: their handles never come back
-        let (devices, result) = r.handle.join().unwrap_or_else(|_| {
+        let (back, result) = r.handle.join().unwrap_or_else(|_| {
             let outputs = r.devices.iter().filter_map(|id| self.devices.get(id));
             let outputs = outputs.map(|d| d.outputs.len()).sum();
             (Vec::new(), Err(driver_lost(outputs)))
         });
+        let devices: Vec<(String, Box<dyn Device>)> =
+            back.into_iter().filter_map(|id| self.ending.take(&id).map(|d| (id, d))).collect();
         for id in &r.devices {
             if !devices.iter().any(|(d, _)| d == id)
                 && let Some(d) = self.devices.remove(id)
@@ -1167,6 +1184,9 @@ impl Engine {
             self.capture_failed(&r.capture, &why);
             self.changed();
             return Some(why);
+        }
+        if self.ending.began() {
+            self.quit_ended.push(r.capture.clone());
         }
         match result {
             Ok(outcome) => {

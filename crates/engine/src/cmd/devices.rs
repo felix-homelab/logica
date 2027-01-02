@@ -189,7 +189,15 @@ pub(crate) fn list(e: &mut Engine, _: &Ctx, _: Nothing) -> Result<Done, CommandE
     Ok(Done::query(out(&DeviceListOut { devices: entries(e) })))
 }
 
+fn not_quitting(e: &Engine) -> Result<(), CommandError> {
+    if e.ending.began() {
+        return Err(err(ErrorCode::Busy, "Logica is closing, so nothing new is started."));
+    }
+    Ok(())
+}
+
 pub(crate) fn connect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, CommandError> {
+    not_quitting(e)?;
     let found = entry_to_use(e, &i.device, |info| info.problem.is_some() || info.waiting.is_some())?;
     if let Some(why) = found.info.problem.as_ref().or(found.info.waiting.as_ref()) {
         let (model, later) = (&found.info.model, asked_later(e));
@@ -560,6 +568,7 @@ fn check_together(
 }
 
 pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done, CommandError> {
+    not_quitting(e)?;
     let mut ids = vec![i.device.clone()];
     ids.extend(i.with.clone().unwrap_or_default());
     check_together(e, ctx, &ids, i.align.as_ref())?;
@@ -615,6 +624,7 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         },
     };
     let stop = StopSignal::new();
+    e.ending.watch(&stop);
     let stop2 = stop.clone();
     let sources: Vec<Source> = devs.iter().map(|(_, d)| device_source(d.info())).collect();
     let source = match sources.as_slice() {
@@ -629,13 +639,17 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         },
     };
     let (mut sink, feed) = crate::live::relay();
+    // the thread sets its devices aside when done, so that quitting reaches their outputs even
+    // while a command holds the engine and has yet to collect them
+    let ending = e.ending.clone();
     let handle = if devs.len() == 1 {
         let (d, mut dev) = devs.remove(0);
         std::thread::spawn(move || {
             let r = dev.run(&mut sink, &stop2).map_err(|x| x.0);
+            ending.set_aside(&d, dev);
             // dropping the sink tells the engine the device is done
             drop(sink);
-            (vec![(d, dev)], r)
+            (vec![d], r)
         })
     } else {
         let models: Vec<String> = devs.iter().map(|(_, d)| d.info().model.clone()).collect();
@@ -650,9 +664,16 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
             })
             .collect();
         std::thread::spawn(move || {
-            let r = crate::group::run(members, &mut sink, &stop2);
+            let (devices, r) = crate::group::run(members, &mut sink, &stop2);
+            let ids = devices
+                .into_iter()
+                .map(|(d, dev)| {
+                    ending.set_aside(&d, dev);
+                    d
+                })
+                .collect();
             drop(sink);
-            r
+            (ids, r)
         })
     };
     let guard = crate::intake::Guard {
@@ -684,6 +705,9 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         limit: None,
         keep: i.keep.clone(),
     };
+    if i.keep.is_some() {
+        e.rings.insert(id.clone());
+    }
     let wait = i.wait.unwrap_or(true);
     let mut capture = None;
     if wait {
