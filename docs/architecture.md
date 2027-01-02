@@ -330,7 +330,9 @@ is offset 0, and every chunk can be read on its own.
 
 `core::trigger` looks for a trigger in the store while the samples come in, for a capture whose
 trigger Logica looks for instead of the analyser. The engine has the search in the capture's intake
-(`search.rs`, below), but no command can ask for it yet.
+(`search.rs`, below), but no command can ask for it yet. That it fires on the same sample as the
+DLA's own rule is checked in every stream mode, through the packer, the driver and the store
+(`devices/fnirsi-dla/driver/tests/software_trigger.rs`).
 
 A rule is 1 to 16 steps. One meaning holds for every analyser:
 

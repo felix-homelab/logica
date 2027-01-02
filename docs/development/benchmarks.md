@@ -6,6 +6,73 @@ November 2026 were measured in the first code base (`logica-rust`), before the r
 ([ui.md](ui.md#performance-budgets)) are checked on a reference machine before a release; numbers
 from other machines are indications only.
 
+## Looking for a trigger in the stream (January 2027, issue #508)
+
+The trigger that Logica looks for itself: `cargo bench -p logica-fnirsi-dla --bench intake_cpu` with
+`LOGICA_BENCH_STAGES=trigger` stores each delivery of the driver (up to 256 KiB of the packed stream) and
+looks through it, in the processor time of one thread. The figures are **times as fast as the samples
+come**. Conditions: an edge or a level of one channel; an edge with levels, levels, or a change on all
+channels; each as 16 steps of 255 matches, and a rule that completes starts again.
+
+MacBook with an M5, 2027-01-02. **The Mac was busy**: a one-minute load of 7 to 24 with simulations and
+builds of others, never idle. Three rounds of 5 runs on 1 s of signal, and for `dense` and `random` on 1
+to 8 channels three more of 9 runs on 0.3 s. The median of the rounds' medians (least to most of them):
+
+| Mode, signal | One edge | The slowest condition | Storing and looking for it |
+|---|---|---|---|
+| 1 ch, 1 GS/s, quiet | 8,523 (5,296 to 8,856) | 8,487 (5,296 to 8,798), changes | 5,381 (3,019 to 5,561) |
+| 1 ch, 1 GS/s, moderate | 6.2 (5.3 to 7.7) | 6.2 (5.3 to 7.7), edge | 4.3 (3.5 to 5.3) |
+| 1 ch, 1 GS/s, dense | 3.7 (2.8 to 4.4) | 3.7 (2.8 to 4.4), edge | 1.9 (1.5 to 2.2) |
+| 1 ch, 1 GS/s, steps | 17 (15 to 19) | 17 (14 to 19), edge | 14 (12 to 15) |
+| 1 ch, 1 GS/s, random | 5.1 (3.5 to 7.1) | 4.4 (3.1 to 5.9), changes | 2.7 (2.1 to 3.5) |
+| 2 ch, 1 GS/s, quiet | 14,502 (14,405 to 15,524) | 7,282 (7,055 to 7,306), levels | 3,890 (3,380 to 3,916) |
+| 2 ch, 1 GS/s, moderate | 18 (13 to 20) | 8.6 (6.9 to 9.3), levels | 6.9 (5.6 to 7.4) |
+| 2 ch, 1 GS/s, dense | 3.7 (2.9 to 4.2) | 1.9 (1.4 to 2.4), levels | 1.1 (0.9 to 1.3) |
+| 2 ch, 1 GS/s, steps | 17 (14 to 19) | 10 (8.5 to 11), levels | 7.9 (6.6 to 8.6) |
+| 2 ch, 1 GS/s, random | 5.2 (4.0 to 5.9) | 3.2 (2.6 to 3.9), levels | 1.7 (1.5 to 2.0) |
+| 4 ch, 500 MS/s, quiet | 24,540 (14,519 to 25,052) | 7,864 (5,791 to 8,400), levels | 3,894 (2,685 to 4,132) |
+| 4 ch, 500 MS/s, moderate | 34 (26 to 35) | 10 (8.4 to 10), levels | 7.8 (6.4 to 8.0) |
+| 4 ch, 500 MS/s, dense | 8.9 (7.6 to 11) | 2.1 (1.9 to 2.3), levels | 1.6 (1.4 to 1.8) |
+| 4 ch, 500 MS/s, steps | 20 (16 to 20) | 11 (9.2 to 11), levels | 7.5 (6.2 to 7.6) |
+| 4 ch, 500 MS/s, random | 9.4 (7.7 to 11) | 3.8 (3.2 to 4.5), edge, levels | 1.9 (1.7 to 2.2) |
+| 8 ch, 250 MS/s, quiet | 41,380 (39,410 to 44,362) | 12,618 (10,139 to 13,793), levels | 4,915 (4,456 to 5,356) |
+| 8 ch, 250 MS/s, moderate | 48 (43 to 52) | 13 (12 to 14), levels | 8.9 (8.3 to 9.4) |
+| 8 ch, 250 MS/s, dense | 12 (11 to 16) | 2.7 (2.4 to 3.1), levels | 1.2 (1.1 to 1.4) |
+| 8 ch, 250 MS/s, steps | 31 (29 to 32) | 11 (11 to 12), levels | 5.4 (5.3 to 5.5) |
+| 8 ch, 250 MS/s, random | 18 (15 to 21) | 4.0 (3.4 to 4.5), levels | 1.9 (1.7 to 2.2) |
+| 16 ch, 125 MS/s, quiet | 51,062 (43,167 to 53,453) | 12,416 (10,738 to 13,544), levels | 4,400 (4,030 to 4,527) |
+| 16 ch, 125 MS/s, moderate | 72 (71 to 76) | 18 (18 to 19), levels | 9.5 (9.4 to 10) |
+| 16 ch, 125 MS/s, dense | 39 (36 to 42) | 8.3 (7.9 to 8.7), levels | 4.4 (4.2 to 4.6) |
+| 16 ch, 125 MS/s, steps | 35 (35 to 35) | 11 (10 to 11), edge, levels | 2.7 (2.6 to 2.8) |
+| 16 ch, 125 MS/s, random | 35 (34 to 40) | 6.8 (6.6 to 7.4), levels | 2.5 (2.4 to 2.7) |
+| 32 ch, 50 MS/s, quiet | 55,045 (45,370 to 77,178) | 22,577 (21,053 to 28,103), levels | 5,130 (4,876 to 7,315) |
+| 32 ch, 50 MS/s, moderate | 91 (88 to 108) | 22 (22 to 25), levels | 9.5 (9.0 to 11) |
+| 32 ch, 50 MS/s, dense | 90 (88 to 100) | 21 (21 to 23), levels | 8.9 (8.8 to 9.4) |
+| 32 ch, 50 MS/s, steps | 73 (73 to 86) | 22 (22 to 25), levels | 4.3 (4.2 to 4.9) |
+| 32 ch, 50 MS/s, random | 86 (78 to 102) | 18 (16 to 21), levels | 4.0 (3.7 to 4.5) |
+
+**This is below what the design of #508 says.** Its throwaway program, on the same kind of Mac at a load
+of 2 to 5.6, gave at least 7 for looking alone and at least 1.5 with storing. Here it is:
+
+- looking alone: below 7 for `dense` and `random` on 1 to 8 channels, and just below for `moderate` on 1
+  channel and `random` on 16. The slowest is 2 channels, `dense`: 1.9, and 2.4 in its best round;
+- storing and looking: below 1.5 for `dense` on 2 channels (1.1) and on 8 (1.2). On 2 channels it was 1.2
+  to 1.3 at a load of 7 to 8, 1.0 at 10 to 19, and **0.9 in one round at 17: slower than the samples
+  come**. Every other mode and signal kept up in every round.
+
+What is known of the reason:
+
+- **The busy Mac is a part of it.** The driver's stages alone took 1.3 to 2 times the December figures
+  for `dense` ([below](#the-processor-time-of-the-intake-december-2026)) on 1 to 16 channels right after
+  the first three rounds. That does not explain all of it.
+- **Lists of changes are the slow case.** The store keeps a chunk as a list up to one change in 32
+  samples, and `dense` on 2 and 4 channels stays just below that. Each 64 samples then hold a few
+  changes, a number the processor cannot guess, on every channel of the condition.
+- The design's program is not in the repository, so the two cannot be run side by side.
+
+Tried and not taken: turning such a list into bits 4,096 samples at a time. In turn with this version, it
+made the slowest condition on 4 channels, `dense`, 35 to 55 % faster, but `random` 15 to 25 % slower.
+
 ## The doubled rates (January 2027, issue #250)
 
 4 channels at 1 GS/s, 8 at 500 MS/s, 16 at 250 and 32 at 125 are 500 MB/s of plain samples on a
