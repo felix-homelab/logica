@@ -507,8 +507,20 @@ const SPLIT_AT: usize = 64;
 const AHEAD_AT_ONCE: usize = 512;
 
 /// Reads the blocks of changes among `frames` into `ahead`, one place for each frame, in two
-/// halves beside each other. False when there are too few to split, and nothing is read.
+/// halves beside each other, or one after the other when no thread can be started. False when there
+/// are too few to split, and nothing is read.
 fn read_ahead(frames: &[Frame], width: Width, ahead: &mut Vec<Ahead>) -> bool {
+    let thread = std::thread::Builder::new().name("dla-reading".to_string());
+    read_ahead_on(thread, frames, width, ahead)
+}
+
+/// [`read_ahead`] with the thread that takes the second half.
+fn read_ahead_on(
+    thread: std::thread::Builder,
+    frames: &[Frame],
+    width: Width,
+    ahead: &mut Vec<Ahead>,
+) -> bool {
     let changes = |frame: &Frame| matches!(frame, Frame::Block(block) if holds_changes(block));
     if frames.iter().filter(|frame| changes(frame)).count() < SPLIT_AT {
         return false;
@@ -525,10 +537,14 @@ fn read_ahead(frames: &[Frame], width: Width, ahead: &mut Vec<Ahead>) -> bool {
     };
     let half = frames.len() / 2;
     let (first, second) = ahead.split_at_mut(half);
-    std::thread::scope(|scope| {
-        scope.spawn(|| read(&frames[half..], second));
+    let beside = std::thread::scope(|scope| {
+        let beside = thread.spawn_scoped(scope, || read(&frames[half..], second)).is_ok();
         read(&frames[..half], first);
+        beside
     });
+    if !beside {
+        read(&frames[half..], &mut ahead[half..]);
+    }
     true
 }
 
@@ -808,6 +824,45 @@ mod tests {
             assert!(queue.push(1, 4));
         };
         assert_eq!(many(&queue, 10, Duration::ZERO, comes), (true, vec![1]));
+    }
+
+    #[test]
+    fn a_thread_that_cannot_start_leaves_the_reading_to_this_one() {
+        use logica_fnirsi_dla_protocol::packed::{ChangesEncoder, block_to_bytes};
+        let mut encoder = ChangesEncoder::new(Width::W32, 1 << 17);
+        let mut bytes = Vec::new();
+        let mut out = |block: &_| bytes.extend_from_slice(&block_to_bytes(block));
+        for word in 0..1_000_000u32 {
+            encoder.push(word / 3, u64::from(word), &mut out);
+        }
+        encoder.finish(&mut out);
+        let mut frames = Vec::new();
+        Framer::with_checksum(crc32fast::hash).push(&bytes, &mut |frame| frames.push(frame));
+        let changes = |frame: &&Frame| matches!(frame, Frame::Block(block) if holds_changes(block));
+        assert_eq!(frames.iter().filter(changes).count(), frames.len(), "every block holds changes");
+        assert!(frames.len() >= SPLIT_AT, "{} blocks are not split", frames.len());
+
+        // a stack no computer has room for
+        let none = || std::thread::Builder::new().stack_size(1 << (usize::BITS - 4));
+        assert!(none().spawn(|| ()).is_err());
+        let samples = |thread| {
+            let mut ahead = Vec::new();
+            assert!(read_ahead_on(thread, &frames, Width::W32, &mut ahead));
+            let mut sequencer = Sequencer::with_start(Width::W32, StartRule::FromZero).reading_changes(true);
+            let (mut words, mut runs) = (Vec::new(), Vec::new());
+            for (frame, ahead) in frames.iter().zip(&ahead) {
+                let mut keep = |item| {
+                    if let Item::Run(run) = item {
+                        runs.push((run.value, run.count));
+                    }
+                };
+                sequencer.frame_ahead(frame, Some(ahead), &mut words, &mut keep).unwrap();
+            }
+            (words, runs)
+        };
+        let (beside, alone) = (samples(std::thread::Builder::new()), samples(none()));
+        assert!(!beside.0.is_empty() || !beside.1.is_empty());
+        assert_eq!(beside, alone);
     }
 
     struct Nowhere;
