@@ -320,7 +320,9 @@ with its modes (`gateware/fast`, `fast_modes.v`) reads them so far, and its repo
 ## The design reports itself
 
 A design answers a **describe frame** (free bits 3; its payload is ignored) with a report as a
-frame of its own. A report starts with the mark "DR" (0x4452), not a block's "LP", so the two are
+frame of its own. Every frame a design sends has bit 25 of its free bits set, so that none reads
+as a command (#492): a data frame's count is in bits 24:0 and goes round after 2^25 frames, and a
+report's free bits are bit 25 and 3. Designs up to the DLA firmware 0.1.1 do not set it. A report starts with the mark "DR" (0x4452), not a block's "LP", so the two are
 never taken for each other. The host builds the device's capabilities from it each time a
 device is opened or a design loaded, and keeps nothing between sessions. A design that does not
 answer with a report (every design before this one) gets today's fixed capabilities: the first 8, 16 or 32
