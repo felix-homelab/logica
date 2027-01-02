@@ -31,6 +31,7 @@ same pull request as the change it allows.
 | [0023](0023-usb-names-of-our-own.md) | The DLA's firmware has USB names of its own, and later an ID |
 | [0024](0024-the-intake-owns-a-running-captures-store.md) | The intake owns a running capture's store |
 | [0025](0025-dla-firmware-has-releases-of-its-own.md) | The DLA's firmware has releases of its own, and Logica says when there is a newer one |
+| [0028](0028-samples-held-before-the-analysers-trigger.md) | The analyser's memory holds the newest blocks until the trigger |
 
 Records 0001 to 0011 were written in the first code base and keep their numbers, because code
 comments cite them; their references were brought up to date for this repository's layout. Other
