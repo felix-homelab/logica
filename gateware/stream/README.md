@@ -114,6 +114,9 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   "With the memory").
 - With `WORDS = 1` and `MEMORY = 1` the core gathers four of the top's 32-bit block words into
   each 128-bit word of the memory's stage, the first in the low bits.
+- With `WIDE = 1` besides, the top's blocks come 128 bits a clock and go into that stage as they are,
+  64 rows a block ([gateware/fast](../fast/README.md#the-wide-path)). It is there only with the macro
+  `WIDE_PATH`; the other designs build from the same text as before it.
 
 ## Files
 

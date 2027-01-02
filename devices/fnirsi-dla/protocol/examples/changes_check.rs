@@ -9,8 +9,9 @@
 //!
 //! The channels and the flush are those of `changes_vectors`; `<went>` is its `ops.hex` with kind 4
 //! for a word that was dropped; `[plain from]` is the packer's PLAIN_FROM when it is told that the link
-//! keeps up. `<came>` a word of the blocks in hexadecimal a line. Prints "PASS"
-//! and what there was, or "FAIL" and the first thing that is wrong.
+//! keeps up. `<came>` a word of the blocks in hexadecimal a line; a line of kind 5 says that the packer
+//! was restarted, and how many captures had begun by then: what had not come of their blocks will not.
+//! Prints "PASS" and what there was, or "FAIL" and the first thing that is wrong.
 
 use std::process::ExitCode;
 
@@ -60,14 +61,19 @@ fn check(lanes: u32, flush: u64, easy_from: usize, went: &str, came: &str) -> Re
         .plain_when_easy(easy_from)
     };
     let mut expected: Vec<Block> = Vec::new();
-    let mut out = |block: &Block| expected.push(*block);
     let (mut encoder, mut clock) = (new(), 0);
     let (mut words, mut dropped) = (0, 0);
+    // where each capture's blocks begin
+    let mut captures: Vec<usize> = Vec::new();
     for line in hex_lines(went)? {
         let (kind, clocks) = (line >> 48, line >> 32 & 0xFFFF);
         #[allow(clippy::cast_possible_truncation)]
         let word = line as u32;
         clock += clocks;
+        if kind == 2 {
+            captures.push(expected.len());
+        }
+        let mut out = |block: &Block| expected.push(*block);
         match kind {
             0 | 1 | 8 | 9 => {
                 encoder.link_keeps_up(kind >= 8);
@@ -89,23 +95,44 @@ fn check(lanes: u32, flush: u64, easy_from: usize, went: &str, came: &str) -> Re
             clock += 1;
         }
     }
-    let came = hex_lines(came)?;
-    for (at, (&found, &expected)) in came.iter().zip(expected.as_flattened()).enumerate() {
-        if found != u64::from(expected) {
-            let (block, place) = (at / BLOCK_WORDS, at % BLOCK_WORDS);
-            return Err(format!(
-                "word {place} of block {block} is {found:08x}, the reference has {expected:08x}"
-            ));
+    let all = expected.as_flattened();
+    let (mut at, mut plain, mut thrown_away) = (0, 0, 0);
+    for found in hex_lines(came)? {
+        if found >> 48 == 5 {
+            let begun = usize::try_from(found & 0xFFFF_FFFF).map_err(|error| error.to_string())?;
+            let next = captures.get(begun).map_or(all.len(), |first| first * BLOCK_WORDS);
+            if next < at {
+                return Err(format!("{at} words came, the captures before the restart have {next}"));
+            }
+            thrown_away += (next - at).div_ceil(BLOCK_WORDS);
+            at = next;
+            continue;
+        }
+        let (block, place) = (at / BLOCK_WORDS, at % BLOCK_WORDS);
+        match all.get(at) {
+            Some(&expected) if found == u64::from(expected) => {
+                plain += usize::from(place == 0 && expected & FLAG_CHANGES == 0);
+                at += 1;
+            }
+            Some(expected) => {
+                return Err(format!(
+                    "word {place} of block {block} is {found:08x}, the reference has {expected:08x}"
+                ));
+            }
+            None => return Err(format!("more words came than the reference's {block} blocks")),
         }
     }
-    if came.len() != expected.len() * BLOCK_WORDS {
-        return Err(format!("{} words came, the reference has {} blocks", came.len(), expected.len()));
+    if at != all.len() {
+        return Err(format!("{at} words came, the reference has {} blocks", expected.len()));
     }
-    let plain = expected.iter().filter(|block| block[0] & FLAG_CHANGES == 0).count();
-    Ok(format!(
+    let mut said = format!(
         "{} blocks bit for bit, {plain} of them plain, {words} words taken, {dropped} dropped and said",
-        expected.len()
-    ))
+        expected.len() - thrown_away
+    );
+    if thrown_away != 0 {
+        said += &format!(", {thrown_away} blocks thrown away by a restart");
+    }
+    Ok(said)
 }
 
 fn usage() -> ExitCode {

@@ -32,7 +32,8 @@ files=(gateware/fast/sim/fast_tb.v gateware/fast/sim/fast_models.v gateware/fast
        $rtl/fast_outputs.v $rtl/fast_light.v $rtl/block_fifo.v $rtl/block_pass.v
        gateware/stream/rtl/stream_core.v gateware/stream/rtl/sample_clock.v gateware/stream/rtl/sample_window.v
        gateware/send/rtl/hspi_sender.v gateware/hear/rtl/hspi_receiver.v gateware/packer/rtl/packed_encoder.v
-       gateware/packer/rtl/changes_packer.v
+       gateware/packer/rtl/changes_packer.v gateware/packer/rtl/changes_blocks.v
+       gateware/packer/rtl/wide_packer.v gateware/packer/rtl/wide_sender.v
        gateware/fast/sim/memory_stand_in.v gateware/memory/rtl/ddr3_fifo.v gateware/memory/sim/ddr3_model.v)
 cargo build -q -j 4 -p logica-fnirsi-dla-protocol --example changes_check --example stream_check \
     --example design_report
@@ -55,18 +56,26 @@ for report in changes needed; do
         || { echo "FAIL: rtl/fast_${report}_report.v is not what design_report verilog $report writes"; exit 1; }
 done
 
-channels=(8 16 32 4 2 1)    # of a mode
-times=(1 1 1 1 2 4)         # sample times in a sample
-in_word=(4 2 1 8 16 32)     # sample times in a word
+channels=(8 16 32 4 2 1 4 32)   # of a mode
+times=(1 1 1 1 2 4 1 1)         # sample times in a sample
+in_word=(4 2 1 8 16 32 8 1)     # sample times in a word
 # The signals are check_release.sh's: walk, noise, stall, stream and period<n>, `+<hex>` for the lanes
 # in use, trigger_ for captures that wait for the trigger; and `recover`, the stream pattern while the link
 # stalls and goes on. needed<groups>_ in front is the build with changes when needed, with that
 # PLAIN_FROM; set<groups>_ the one built with other levels, whose start names these; switch<groups>_ the one
 # whose link turns between keeping up and not all the time (SWITCH of fast_tb.v).
+# The builds with changes when needed have the wide path to the memory (README.md, "The wide path"), the
+# others the one of 32 bits. full<groups>_ has 2 MB of memory in place of 32 KB, which noise fills while
+# the link takes 300 MB/s (FULL); narrow_ in front of it is the same with the path of 32 bits;
+# gone<groups>_ is told that the memory never calibrated, heldup<groups>_ has a memory whose reads are held up.
 run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name of the run
     local folder="$work/$4" set=0 switch=0 pattern=0 period=0 noise=0 recover=0 trigger=0 signal=$1 used=0 how said hex from plain=1920
+    local wide=0 full=0 gone=0 heldup=0 bits=11 define=
+    case "$signal" in narrow_*) wide=-1; signal=${signal#narrow_} ;; esac
+    case "$signal" in full*) full=1; bits=17; signal=needed${signal#full} ;; gone*) gone=1; signal=needed${signal#gone} ;;
+        heldup*) heldup=1; signal=needed${signal#heldup} ;; esac
     case "$signal" in set*) set=1; signal=needed${signal#set} ;; switch*) switch=1; signal=needed${signal#switch} ;; esac
-    case "$signal" in needed*) plain=${signal#needed}; plain=${plain%%_*}; signal=${signal#*_} ;; esac
+    case "$signal" in needed*) plain=${signal#needed}; plain=${plain%%_*}; signal=${signal#*_}; wide=$((wide + 1)) ;; esac
     case "$signal" in *+*) used=${signal#*+}; signal=${signal%+*} ;; esac
     case "$signal" in trigger_*) trigger=1; signal=${signal#trigger_} ;; esac
     case "$signal" in
@@ -78,10 +87,15 @@ run() { # signal, mode (rtl/fast_modes.v), nanoseconds a sample takes, the name 
         period*) pattern=1; period=${signal#period} ;;
         *) echo "FAIL: no signal is called $1"; return ;;
     esac
+    # a doubled rate fills 32 KB within part 1
+    case "$2 $3" in "0 2" | "1 4" | "6 0" | "7 0") [ $bits = 17 ] || bits=13 ;; esac
     mkdir -p "$folder"
-    iverilog -g2005 -s fast_tb -P fast_tb.PATTERN=$pattern -P fast_tb.PERIOD="$period" -P fast_tb.NOISE=$noise \
+    # the macro as in the builds (gateware/fast/wide_path.tcl), and not where the path is not built
+    [ $wide = 1 ] && define=-DWIDE_PATH
+    iverilog -g2005 $define -s fast_tb -P fast_tb.PATTERN=$pattern -P fast_tb.PERIOD="$period" -P fast_tb.NOISE=$noise \
         -P fast_tb.RECOVER=$recover -P fast_tb.MODE="$2" -P fast_tb.DIV="$3" \
         -P fast_tb.MEMORY=1 -P fast_tb.MODES=1 -P fast_tb.PACKED=1 -P fast_tb.RELEASE=1 -P fast_tb.CHANGES=1 \
+        -P fast_tb.WIDE=$wide -P fast_tb.FULL=$full -P fast_tb.MEMORY_BITS=$bits -P fast_tb.UNCALIBRATED=$gone -P fast_tb.HELD_UP=$heldup \
         -P fast_tb.PLAIN_FROM="$plain" -P fast_tb.SET_LEVELS=$set -P fast_tb.SWITCH=$switch \
         -P fast_tb.TAKES=7 -P fast_tb.TRIGGER=$trigger -P fast_tb.INPUTS=$inputs -P fast_tb.LANES_USED="32'h$used" \
         -o "$folder/tb.vvp" "${files[@]}" || { echo "FAIL: it does not compile"; return; }
@@ -127,6 +141,12 @@ runs+=("needed512_recover 0 4" "needed512_recover 1 8" "needed256_recover 2 20" 
 # the levels from the start; and the turns, wherever they fall
 runs+=("set512_recover 0 4" "set1024_stall 1 8" "switch512_stream 0 4" "switch256_stream 1 8" "switch256_stream 2 20"
        "switch256_stream 3 2" "switch256_stream 5 0")
+# the doubled rates, 512 MB/s of noise; the way past a memory that never calibrated; and noise until 2 MB are
+# full (these four take about 20 minutes each)
+runs+=("needed1024_noise 0 2" "needed1024_noise 1 4" "needed1024_noise 6 0" "needed1024_noise 7 0"
+       "needed1024_trigger_noise 0 2" "needed1024_trigger_noise 7 0" "gone1024_noise 0 4" "gone1024_noise 2 20"
+       "heldup1024_noise 0 4" "heldup1024_noise 2 20"
+       "full1024_noise 0 2" "full1024_noise 1 4" "full1024_noise 6 0" "full1024_noise 7 0")
 [ -n "${CHANGES_RUNS:-}" ] && IFS=';' read -r -a runs <<< "$CHANGES_RUNS"
 jobs=${CHANGES_JOBS:-4}
 if [ "$what" != faults ]; then
@@ -155,7 +175,8 @@ fault() {
     local good=("${files[@]}") copy text changed said at
     copy="$work/fault_$(basename "$2")"
     text=$(cat "$2")
-    changed=${text//"$3"/"$4"}
+    # (perl: the Mac's bash takes half a minute to replace a text in a file of this size)
+    changed=$(from=$3 to=$4 perl -0pe 's/\Q$ENV{from}\E/$ENV{to}/g' "$2")
     [ "$changed" != "$text" ] || { echo "FAIL: the fault \"$1\" is not in $2 any more"; exit 1; }
     printf '%s\n' "$changed" > "$copy"
     for at in "${!files[@]}"; do [ "${files[$at]}" = "$2" ] && files[$at]=$copy; done
@@ -177,6 +198,7 @@ if [ "$model" = dla16 ]; then
     exit 0
 fi
 packer=gateware/packer/rtl/changes_packer.v
+blocks=gateware/packer/rtl/changes_blocks.v     # the same of the builds with the wide path
 fault "a report that does not say it sends changes" $rtl/fast_changes_report.v $'32\'h00000001,\n        32\'h000f0001' \
     $'32\'h00000000,\n        32\'h000f0001' "walk 2 20" "that blocks of changes come"
 fault "a report an older Logica takes" $rtl/fast_changes_report.v "32'h00000002, 32'h000e0001" \
@@ -206,9 +228,9 @@ fault "one level instead of two" $design "~|(held & eased_bits)" "~|(held & pres
     "needed512_recover 0 4" "$pressed"
 fault "a memory that is not calibrated counted as empty" $design "|| !mem_ok || held_much" "|| held_much" \
     "needed512_recover 0 4" "$pressed"
-fault "a limit one step too high" $packer "used[10:7] >= easy_from" "used[10:7] > easy_from" \
+fault "a limit one step too high" $blocks "used[10:7] >= easy_from" "used[10:7] > easy_from" \
     "needed512_stream 0 4" "the reference has"
-fault "a block that asks whether the link keeps up at its end" $packer "block_easy && used" "s3_easy && used" \
+fault "a block that asks whether the link keeps up at its end" $blocks "block_easy && used" "s3_easy && used" \
     "needed512_recover 0 4" "the reference has"
 fault "a start's limit that is not taken" $design "setting[17:14] != 4'd0" "1'b0" "set512_recover 0 4" \
     "the reference has"
@@ -219,7 +241,32 @@ fault "a start's lower level that is not taken" $design "setting[27:23] != 5'd0"
 fault "a word lost where the link's word turns" $design ".in_valid(gate_valid), .in_word(gate_word), .in_cut(gate_cut), .in_easy" \
     ".in_valid(gate_valid && easy_met[1] == easy_met[0]), .in_word(gate_word), .in_cut(gate_cut), .in_easy" \
     "switch512_stream 0 4" "a sample is not the test pattern's"
-fault "a block one word late where the link's word turned" $packer "block_first <= next_index;" \
+fault "a block one word late where the link's word turned" $blocks "block_first <= next_index;" \
     "block_first <= next_index + (s3_easy != block_easy);" "switch512_stream 0 4" \
     "a block does not begin where the one before ended"
+# the wide path
+core=gateware/stream/rtl/stream_core.v
+said=$(run narrow_full1024_noise 0 2 fault)
+echo "with the path of 32 bits: $(echo "$said" | grep FAIL | head -1)"
+case "$said" in *"FAIL"*"samples were dropped although the memory had room"*) ;;
+    *) echo "FAIL: the check did not find it"; exit 1 ;; esac
+fault "a block past the memory right behind another" $core \
+    "buffer_free = !full_here[fill] && fill_at == 8'd0 && give_left == 3'd0" "buffer_free = !full_here[fill]" \
+    "needed1024_noise 0 2" "although another waits behind it"
+fault "a block past the memory that others wait in" $core "(!mem_ok || mem_empty) &&" "" "heldup1024_noise 0 4" \
+    "the block number does not follow"
+fault "no block past a memory that never calibrated" $core "(!mem_ok || mem_empty) &&" "mem_empty &&" \
+    "gone1024_noise 0 4" "a frame that was asked for did not come"
+fault "blocks into a memory that never calibrated" $core "else if (BYPASS == 0 || mem_ok) offering" "else offering" \
+    "gone1024_noise 0 4" "the FIFO did not overflow without credits"
+fault "rows that find the stage full" $core "&& staged != 8'd128" "" "needed512_noise 0 4" \
+    "the FIFO did not overflow with too few credits"
+fault "a start that leaves the stage" $core $'stage_in <= 8\'d0;\n                stage_out' "stage_out" \
+    "needed512_trigger_noise 0 4" "the block number does not follow"
+fault "a start the packer is not told of" $design ".restart(restart), .out_valid(row_valid)" \
+    ".restart(1'b0), .out_valid(row_valid)" "needed512_trigger_noise 0 4" "the start does not end"
+fault "a start that does not wait for the packer" $design "(PACKED == 0 || done_met[1])" "1'b1" \
+    "needed512_trigger_noise 0 4" "the reference has"
+fault "a drop that is not seen in the rows" $design "&& row_data[4]" "&& row_data[5]" "needed512_noise 0 4" \
+    "do not show the memory's high-water mark"
 echo "PASS: every fault is found"

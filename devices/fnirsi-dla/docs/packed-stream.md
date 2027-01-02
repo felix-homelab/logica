@@ -137,7 +137,8 @@ choice differs from the sample-at-a-time encoder's, and the reference for it is
 
 At a word in every clock the sender writes 256 words of a block while 250 come in: a signal that
 changes at every sample (plain blocks only) drops a few words a block, said, before any limit of
-the link.
+the link. The packer of the fast design's builds with changes when needed writes four words a clock
+since 2027-01-02 (#525) and, in simulation, drops nothing there before the memory is full.
 
 Runs of whole samples are the simplest thing that meets the goal. They do badly on a bus of
 which one line toggles fast while the others rest. A denser kind of block is written down below

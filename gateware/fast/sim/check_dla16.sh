@@ -38,4 +38,6 @@ for top in "0 4" "1 8" "3 2" "4 0" "5 0"; do
     for signal in walk noise trigger_noise stream; do runs="$runs;needed1024_$signal $top"; done
 done
 runs="$runs;needed1024_walk 1 25;needed1024_trigger_walk 0 4;needed1024_walk+7 3 2;needed512_stall 0 4"
+# twice those rates, which only the wide path into the memory carries; the memory of 2 MB filled takes 20 minutes
+runs="$runs;needed1024_noise 0 2;needed1024_noise 1 4;needed1024_noise 6 0;full1024_noise 1 4"
 CHANGES_RUNS=${CHANGES_RUNS:-${runs#;}} bash gateware/fast/sim/check_changes.sh

@@ -69,6 +69,7 @@ module fast_needed_top #(
         .PACKED(1),
         .RELEASE(1),
         .CHANGES(1),
+        .WIDE(1),                   // rtl/fast_design.v; README.md, "The wide path"
         .PLAIN_FROM(PLAIN_FROM),
         .PRESSED_LOG(PRESSED_LOG),
         .EASED_LOG(EASED_LOG),

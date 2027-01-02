@@ -114,3 +114,9 @@ On 2026-12-29 an AI agent (Claude) wrote the build for the DLA-16 Plus (`dla16/`
 and which pin of a pair is sampled are facts from the open firmware project credited there (MIT); no
 line of its code or constraints was opened for this or copied. Which bank a pin is in comes from our own
 readout of a DLA-32 Plus, in the same document.
+
+On 2027-01-02 an AI agent (Claude) gave the builds with changes when needed the wide path to the memory
+(`WIDE` in `rtl/fast_design.v` and `gateware/stream/rtl/stream_core.v`, `wide_path.tcl`, #525 slice 2)
+from our own sources, nothing else. Archive SHA-256
+`7d8e09378f530d89f6f695fa1e967c249b7a913926cef6bb0bfc2d248793a048`: builds 547 to 572 as in README.md,
+"Building it", whose bitstreams stay out of the repository.

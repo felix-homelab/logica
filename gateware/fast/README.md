@@ -511,9 +511,43 @@ the model's figures). This is the design to be released. Three parameters of the
   `dla_flow` and `dla_accept` print both. A turn of the link's word that no block shows, because
   the signal needs less than `PLAIN_FROM` anyway, is not counted.
 
+### The wide path
+
+Since 2027-01-02 (#525, slice 2) the builds with changes when needed (`fast_needed_top`,
+`fast_needed_pattern_top` and `fast_dla16_top`) have `WIDE = 1`: the packer's blocks go into the
+memory **128 bits a clock of 100 MHz**. Before, they went there in words of 32 bits on that clock,
+400 MB/s at most, so a signal that does not pack lost samples at the doubled rates (4 channels at
+1 GS/s, 8 at 500 MS/s, 16 at 250, 32 at 125: 512 MB/s in blocks) although the memory was empty.
+**It has run in simulation only, on no device.** The report offers the rates it offered before.
+
+- **From the packer into the stage.** `wide_packer` ([gateware/packer](../packer/README.md#128-bits-a-clock))
+  has four slots and sends a block as 64 rows on the core's clock, straight into the stage the core
+  keeps before the memory. `block_fifo.v`, `block_pass.v` and the gathering of four words are not
+  in these builds. The blocks are the same, bit for bit.
+- **The way past the memory stays**, for as long as the link keeps up: a block goes from the stage into
+  a buffer of the link, 256 clocks for 256 words. At the doubled rates a block comes every 200 clocks,
+  so blocks must not go past one right behind another. They do not: a block that waited meanwhile finds
+  the last words of the one before still on their way and the buffer not free, and goes into the memory,
+  64 clocks. Those after it follow until the memory has been read out. #525 asked for a rule of its own
+  for this; written down, it changed no decision while samples come, so it was left out. The testbench looks for
+  the case at every block instead. (After a stop, the capture's last, empty block can wait behind the one
+  that goes past; no samples come then.)
+- **While the memory is not calibrated** every block goes past it, as before, and what the link does not
+  take is dropped and said.
+- **A start while blocks wait** throws them away in the packer's slots, its queue, the stage and the memory, and
+  the capture begins when all of them say they are empty.
+- **When the memory is full** the stage fills, then the queue and the slots, then the packer drops words
+  between whole blocks and says so, as before. How long that takes is the memory's size by what comes in less
+  what the link takes: by calculation 512 MiB last about 2.5 s at 512 MB/s with 300 MB/s taken. That is
+  not measured.
+- **The other builds** (the release of before, changes always, the bench's) keep the path of 32 bits. What
+  the path adds to `fast_design.v` and `stream_core.v` is there only where the macro `WIDE_PATH` is
+  defined, which [`wide_path.tcl`](wide_path.tcl) does for the three builds that have it. As a
+  parameter of 0 the unused ports alone gave every other design another bitstream (builds 522 to 532).
+
 ### The DLA-16 Plus
 
-`fast_dla16_top` (`build_dla16.tcl`, #454) is the design of the section before for the other model,
+`fast_dla16_top` (`build_dla16.tcl`, #454) is the design of the two sections before for the other model,
 which has 16 inputs, on other pins. **It has run on one DLA-16 Plus, its owner's
 ([below](#on-a-dla-16-plus-2026-12-29)); nobody on the project has one.** What
 differs is in [`dla16/`](dla16/), so that the release's build takes no file that this one changed:
@@ -822,8 +856,8 @@ has to be made on purpose.
 | [`rtl/fast_light.v`](rtl/fast_light.v) | the status light's states |
 | [`rtl/word_fifo.v`](rtl/word_fifo.v) | the FIFO from the word clock to the core's, with the count of what it drops |
 | [`rtl/plain_blocks.v`](rtl/plain_blocks.v) | plain blocks from the FIFO's words, into the core |
-| [`rtl/block_fifo.v`](rtl/block_fifo.v) | packed: the FIFO of whole blocks from the word clock to the core's, which says when a whole block fits |
-| [`rtl/block_pass.v`](rtl/block_pass.v) | packed: the blocks from that FIFO into the core, as they are |
+| [`rtl/block_fifo.v`](rtl/block_fifo.v) | packed, without the wide path: the FIFO of whole blocks from the word clock to the core's, which says when a whole block fits |
+| [`rtl/block_pass.v`](rtl/block_pass.v) | packed, without the wide path: the blocks from that FIFO into the core, as they are |
 | [`sim/fast_tb.v`](sim/fast_tb.v), [`sim/fast_inputs_tb.v`](sim/fast_inputs_tb.v), [`sim/fast_models.v`](sim/fast_models.v), [`sim/check.sh`](sim/check.sh) | the check, and our stand-ins for the suite's clock and I/O primitives |
 | [`sim/modes_tb.v`](sim/modes_tb.v), [`sim/check_modes.sh`](sim/check_modes.sh) | the check of the modes and the divider on their own, and of copies with a fault |
 | [`sim/trigger_tb.v`](sim/trigger_tb.v), [`sim/check_trigger.sh`](sim/check_trigger.sh) | the check of the trigger against the protocol crate's reference, and of copies with a fault |
@@ -840,7 +874,7 @@ has to be made on purpose.
 | [`constraints/fast.fdc`](constraints/fast.fdc), [`constraints/fast_memory.fdc`](constraints/fast_memory.fdc) | the inputs design's pins without the second pins, and the clocks; the same with the memory's pins and clocks |
 | [`build.tcl`](build.tcl), [`build_pattern.tcl`](build_pattern.tcl), [`build_memory.tcl`](build_memory.tcl), [`build_pattern_memory.tcl`](build_pattern_memory.tcl), [`build_release.tcl`](build_release.tcl), [`build_release_pattern.tcl`](build_release_pattern.tcl) | the six builds in Pango Design Suite |
 | [`build_changes.tcl`](build_changes.tcl), [`build_changes_pattern.tcl`](build_changes_pattern.tcl) | the two builds with blocks of changes |
-| [`build_needed.tcl`](build_needed.tcl), [`build_needed_pattern.tcl`](build_needed_pattern.tcl) | the two builds with changes when needed |
+| [`build_needed.tcl`](build_needed.tcl), [`build_needed_pattern.tcl`](build_needed_pattern.tcl), [`wide_path.tcl`](wide_path.tcl) | the two builds with changes when needed; how they and the DLA-16 Plus's get the wide path |
 | [`PROVENANCE.md`](PROVENANCE.md) | what was looked at |
 
 ## Checking it in a simulator
@@ -1111,6 +1145,31 @@ one word late there. The runs were made on the build server, their blocks compar
 changes 47 were repeated and passed (sim 315), before the packer took its level from a start; five of
 them again after that. `trigger_noise` on one channel was not repeated: it takes longer than the 30
 minutes the server allows a run, and last passed on 2026-12-24.
+
+**The wide path** (2027-01-02, #525): every run of the builds with changes when needed has it
+(`WIDE = 1` in `fast_tb.v`), and `check_changes.sh` has 14 runs more for it, in Icarus Verilog 13. Every
+block is compared with the reference bit for bit, and every sample with the inputs.
+
+- **Noise until the memory is full** (`full1024_noise`, `FULL = 1`), at the four doubled rates: 512 MB/s
+  come, the link takes 300 MB/s, and the memory's model holds 2 MB in place of 32 KB. **Nothing is
+  dropped for 9.79 ms, until the memory is full** (9.72 ms by calculation), and from then on every drop
+  is said: 5,196 blocks, 201 of them after drops, 34,787 words dropped and as many said. **The path of
+  32 bits fails the same run** after 0.2 ms: samples were dropped although the memory had room. A
+  model of 32 KB cannot tell the two apart for long, since it is full at once.
+- **The way past the memory**: at 250 MS/s blocks go past it and through it in one run; at the doubled
+  rates the first goes past and the rest through it. With the memory's reads held up at random
+  (`heldup`) blocks wait in the memory while a buffer of the link is free, and none overtakes them.
+  With a memory that never calibrates (`gone`) all go past it.
+- **A start while the memory is full**, and one that breaks off a capture running with the memory empty
+  (`needed1024_trigger_noise`), each followed by a triggered capture: no block of the older one comes,
+  and none of the new one's is missing. Stops come in every run.
+- **Nine copies with a fault are found**: a block past the memory right behind another or while others
+  wait in it, none past a memory that never calibrated, blocks into that memory, rows written into a
+  full stage, a start that leaves the stage, that the packer is not told of or that does not wait for
+  it, and a drop that the rows do not show.
+
+`check_dla16.sh` has four runs more, noise at the three doubled rates of that model and one until the
+memory is full.
 
 **The settings frames** (2026-12-23, #241): `check_settings.sh`, which needs no cargo, sends 3,000
 frames at random through the design's receiver into `fast_settings` (`settings_tb.v`), about half
@@ -1492,6 +1551,38 @@ from the same day (312, four seeds, +0.914 to +0.989 ns) has 8,131 LUTs and 7,16
 changes when needed cost 102 LUTs and 541 registers over it. Without the levels in the start (309 and
 310, earlier that day) it was 8,136 LUTs and 7,614 registers at +0.950 to +1.165 ns, so naming them costs about
 100 of each and no slack that matters. None of these builds has run on a device.
+
+2027-01-02, **the wide path** (#525), from one archive, four seeds each. **Every seed of every build met timing with
+more than 0.3 ns.** The usage is that after placement (LUTs of 17,536):
+
+| Build | Top | Setup slack of the four seeds (worst clock) | Best: word clock 125 MHz | Core 100 MHz | Link 120 MHz | LUTs | FFs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|---|---|
+| 495 | `fast_needed_top` | +0.899, +1.029, +0.954, **+1.057** ns | +1.170 ns | +1.183 ns | +1.057 ns | 8,702 (50 %) | 8,349 | `dfa802a2...` |
+| 496 | `fast_dla16_top` | +0.943, +0.885, **+1.184**, +0.799 ns | +1.204 ns | +1.184 ns | +1.503 ns | 8,137 (46 %) | 8,047 | `f3acebf3...` |
+| 533 | `fast_needed_pattern_top` | +0.654, **+0.891**, +0.479, +0.724 ns | +0.891 ns | +1.031 ns | +1.366 ns | 8,906 (51 %) | 7,909 | `c99ffed6...` |
+
+Hold slack at least +0.115 ns. None has run on a device.
+
+495 and 496 came out byte for byte the same again once the path's sources were behind a macro (548 and 554). Against the
+path of 32 bits (469 and 470, one seed each, trials of #525) the path adds about 400 LUTs to each model.
+
+**The twelve designs without the path have the bitstreams of before**, byte for byte, built from `main` at
+6170a5c0 and with this change, one seed each:
+
+| Design | Before | With this change | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|
+| `fast_top` | 491 | 566 | `f273eafd...` |
+| `fast_pattern_top` | 499 | 561 | `0b33b1f6...` |
+| `fast_memory_top` | 492 | 567 | `a2b20c80...` |
+| `fast_pattern_memory_top` | 500 | 571 | `5d2232e5...` |
+| `fast_release_top` | 487 | 551 | `72ecd50e...` |
+| `fast_release_pattern_top` | 501 | 572 | `031e4ced...` |
+| `fast_changes_top` | 488 | 555 | `f3ffbc2f...` |
+| `fast_changes_pattern_top` | 498 | 568 | `33932331...` |
+| `inputs_top` | 493 | 562 | `6a8acbca...` |
+| `inputs_memory_top` | 490 | 559 | `5502a818...` |
+| `stream_top` | 489 | 547 | `003e58b5...` |
+| `memory_top` | 494 | 565 | `293ed6b7...` |
 
 ## On the bench
 
@@ -1930,6 +2021,8 @@ the hour was still running when this was written, so no full hour without a drop
 
 ## Not done
 
+- The wide path on a device, in either model (#525, slice 3), and the doubled rates in the release's
+  report (#513).
 - The release's package for the DLA-16 Plus on that model. This design ran on one, byte for byte the
   release's, but with a trial firmware and another bootloader
   ([above](#on-a-dla-16-plus-2026-12-29)).

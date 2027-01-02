@@ -454,9 +454,10 @@ Logica
     │   │   │   │       release's rates, and the levels are settled (2026-12-27); 12 hours in a row
     │   │   │   │       with DLA firmware 0.1.0 (2026-12-31). Open: the app's window
     │   │   │   ├── [~] 128 bits a clock into the memory, for the doubled rates (#525):
-    │   │   │   │       the packer with four slots and its sender as parts, bit for bit against
-    │   │   │   │       the reference and without a loss at 512 MB/s, in simulation. Open: the
-    │   │   │   │       fast design's use of it, and a device
+    │   │   │   │       the packer with four slots and its sender, in the fast design's builds for
+    │   │   │   │       both models since 2027-01-02. In simulation bit for bit the reference's
+    │   │   │   │       blocks, and noise at 512 MB/s whole until the memory is full. Open: a
+    │   │   │   │       device, and offering the rates as gap-free that long (#513)
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
