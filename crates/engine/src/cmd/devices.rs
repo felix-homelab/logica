@@ -13,7 +13,7 @@ use logica_core::lacap::StoreTarget;
 use logica_device::{Capabilities, CaptureConfig, DeviceInfo, Output, StopSignal, device_source};
 
 use crate::contract::{Actor, CommandError, ErrorCode, Event};
-use crate::engine::{Ctx, Done, Engine, OpenDevice, Running, err};
+use crate::engine::{Ctx, Done, Engine, Filling, OpenDevice, Running, err};
 use crate::group::Member;
 use crate::state::CaptureSummary;
 
@@ -253,17 +253,7 @@ fn open(e: &mut Engine, id: &str) -> Result<(), CommandError> {
     e.lost.remove(id);
     e.devices.insert(
         id.into(),
-        OpenDevice {
-            device: Some(dev),
-            configured: false,
-            samples: 0,
-            rate_hz: 0.0,
-            channels: Vec::new(),
-            outputs,
-            output_queue,
-            held,
-            wanted: None,
-        },
+        OpenDevice { device: Some(dev), config: None, outputs, output_queue, held, wanted: None },
     );
     crate::cmd::held::say(e, id);
     Ok(())
@@ -397,10 +387,7 @@ pub(crate) fn configure(e: &mut Engine, ctx: &Ctx, i: DeviceConfigureIn) -> Resu
     let d = connected_device(e, &i.device)?;
     let dev = d.device.as_mut().ok_or_else(|| err(ErrorCode::Busy, "The device is busy."))?;
     dev.configure(&i.config).map_err(|x| err(ErrorCode::InvalidInput, x.0))?;
-    d.configured = true;
-    d.samples = i.config.samples;
-    d.rate_hz = i.config.sample_rate_hz;
-    d.channels.clone_from(&i.config.channels);
+    d.config = Some(i.config.clone());
     let rate = logica_protocols::format::rate(i.config.sample_rate_hz);
     Ok(Done::never(
         out(&Nothing {}),
@@ -507,7 +494,7 @@ pub(crate) fn labels(models: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Checks that `ids` can capture together into one capture, as `start` asks.
+/// Checks that `ids` can capture together into one capture, as [`start`] asks.
 fn check_together(
     e: &mut Engine,
     ctx: &Ctx,
@@ -525,7 +512,7 @@ fn check_together(
         use_lease(e, id, &ctx.actor)?;
         need_free(e, id)?;
         let d = connected_device(e, id)?;
-        if !d.configured {
+        if d.config.is_none() {
             return Err(err(ErrorCode::InvalidInput, format!("Configure {id} first with device.configure.")));
         }
         if d.device.is_none() {
@@ -533,9 +520,10 @@ fn check_together(
         }
     }
     let first = &ids[0];
-    let rate = e.devices.get(first).map_or(0.0, |d| d.rate_hz);
+    let rate_of = |id| e.devices.get(id).and_then(|d| d.config.as_ref()).map_or(0.0, |c| c.sample_rate_hz);
+    let rate = rate_of(first);
     for id in &ids[1..] {
-        let r = e.devices.get(id).map_or(0.0, |d| d.rate_hz);
+        let r = rate_of(id);
         if (r - rate).abs() > rate * 1e-9 {
             return Err(err(
                 ErrorCode::InvalidInput,
@@ -569,7 +557,7 @@ fn check_together(
                     ),
                 ));
             };
-            if !e.devices.get(id).is_some_and(|d| d.channels.contains(ch)) {
+            if !e.devices.get(id).is_some_and(|d| d.channels().contains(ch)) {
                 return Err(err(
                     ErrorCode::InvalidInput,
                     format!(
@@ -582,7 +570,8 @@ fn check_together(
     Ok(())
 }
 
-pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done, CommandError> {
+/// Whether the capture that was asked for can be started. Gives the devices it takes, `i.device` first.
+fn check(e: &mut Engine, ctx: &Ctx, i: &CaptureStartIn) -> Result<Vec<String>, CommandError> {
     not_quitting(e)?;
     let mut ids = vec![i.device.clone()];
     ids.extend(i.with.clone().unwrap_or_default());
@@ -590,11 +579,16 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
     if let Some(k) = &i.keep {
         k.check()?;
     }
+    Ok(ids)
+}
+
+/// Starts the capture that [`check`] found in order: the devices on a thread, and its intake.
+fn launch(e: &mut Engine, i: &CaptureStartIn, ids: Vec<String>) -> Result<Running, CommandError> {
     // a trigger that Logica looks for is on the channels of the first device, and its capture has no
     // length to show a fraction of until it fired
     let wanted = e.devices.get(&i.device).and_then(|d| d.wanted.clone());
     let ring = i.keep.is_some() || wanted.is_some();
-    let samples = ids.iter().filter_map(|id| e.devices.get(id).map(|d| d.samples)).min();
+    let samples = ids.iter().filter_map(|id| Some(e.devices.get(id)?.config.as_ref()?.samples)).min();
     let samples = samples.filter(|_| wanted.is_none()).unwrap_or(0);
     let mut devs = Vec::new();
     for id in &ids {
@@ -706,37 +700,47 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         crate::intake::Handle::polled(feed, target, stop.clone(), guard, wanted.clone())
     };
     let running = Running {
-        devices: ids.clone(),
-        capture: id.clone(),
-        title: title.clone(),
-        source,
+        devices: ids,
         stop,
         handle,
         intake,
-        samples,
-        begun: false,
-        opened: None,
-        stored: false,
         ended: false,
-        slice: crate::engine::DECODE_SLICE,
-        failed: None,
-        reported: 0,
-        warned: Vec::new(),
-        limit: None,
-        keep: i.keep.clone(),
-        wanted,
+        capture: Filling {
+            id: id.clone(),
+            title,
+            source,
+            samples,
+            begun: false,
+            opened: None,
+            stored: false,
+            slice: crate::engine::DECODE_SLICE,
+            failed: None,
+            reported: 0,
+            warned: Vec::new(),
+            limit: None,
+            keep: i.keep.clone(),
+            wanted,
+        },
         _underway: e.underway.count(),
     };
     if ring {
-        e.rings.insert(id.clone());
+        e.rings.insert(id);
     }
+    Ok(running)
+}
+
+pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done, CommandError> {
+    let ids = check(e, ctx, &i)?;
+    let from = ids.join(" and ");
+    let running = launch(e, &i, ids)?;
+    let (id, title) = (running.capture.id.clone(), running.capture.title.clone());
     let wait = i.wait.unwrap_or(true);
     let mut capture = None;
     if wait {
         if let Some(why) = e.finish_running(running, crate::engine::END_WAIT) {
             return Err(err(
                 ErrorCode::Failed,
-                format!("The capture did not start on {}: {}", ids.join(" and "), why.trim()),
+                format!("The capture did not start on {from}: {}", why.trim()),
             ));
         }
         capture = e.captures.get(&id).map(|c| CaptureSummary::of(&id, c));
@@ -744,7 +748,7 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         e.running.push(running);
     }
     let o = CaptureStartOut { id: id.clone(), running: !wait, capture };
-    Ok(Done::never(out(&o), format!("captured {title} from {}", ids.join(" and "))))
+    Ok(Done::never(out(&o), format!("captured {title} from {from}")))
 }
 
 pub(crate) fn stop(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, CommandError> {
