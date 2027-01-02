@@ -56,6 +56,8 @@ struct State {
   uint8_t jtag;       // 0 let go, 1 in use, 2 in use and the data input proven
   Pwm pwm[4];
   uint32_t ms;
+  int8_t verdict;    // of the last check: 1 passed, -1 failed, 0 none
+  const char* note;  // when that was, or whatever the computer says about it
 };
 
 uint16_t mix(uint16_t under, uint16_t over, uint8_t shade) {
@@ -203,7 +205,10 @@ void draw(const State& s) {
     }
     wave(WIDTH - 48, 28, s.ms, s.late ? RED : GREEN);
   } else {
-    write(font::LARGE, 3, 16, s.driven ? WHITE : DIM, s.driven ? "Levels" : "Idle");
+    const bool verdict = !s.driven && s.verdict != 0;
+    write(font::LARGE, 3, 16, verdict ? (s.verdict > 0 ? GREEN : RED) : s.driven ? WHITE : DIM,
+          verdict ? (s.verdict > 0 ? "Passed" : "Failed") : s.driven ? "Levels" : "Idle");
+    if (verdict && !s.level_mv) write_right(font::SMALL, WIDTH - 4, 16, DIM, s.note);
     if (s.level_mv) {
       volts(text, sizeof(text), s.level_mv);
       write_right(font::SMALL, WIDTH - 4, 16, AMBER, text);
