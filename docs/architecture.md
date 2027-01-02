@@ -36,7 +36,7 @@ reachable only from the window (ADR 0001). The engine is Rust; the window is Ele
 
 | Process | Runs | Why there |
 |---|---|---|
-| **Main** (Electron) | Windows, menus, native dialogs, file associations, auto-update, the lock file | Electron requires it; kept thin so the window never stalls behind engine work |
+| **Main** (Electron) | Windows, menus, native dialogs, file associations, auto-update, the lock file, keeping the computer awake | Electron requires it; kept thin so the window never stalls behind engine work |
 | **Engine** (Electron `utilityProcess`) | A thin Node host that loads the Rust engine as a Node-API module (`crates/node`). The engine runs its own threads: devices, file I/O, the MCP HTTP server | Off the main thread; can crash and restart without taking the window down |
 | **Renderer** | React UI, waveform drawing | Sandboxed, context isolation, no Node. Reaches the engine only through the command API from the preload |
 | **`logica`** (standalone Rust binary) | `logica mcp`: a stdio-to-HTTP MCP relay to the app, or a headless engine. `logica open`: hands a file to the app. Other subcommands: the engine in-process | Agents over stdio, CI, file conversion; needs no Node |
@@ -45,6 +45,26 @@ In the Node-API module, commands run on libuv's worker threads and resolve a Pro
 the host by long poll (`nextEvents`), so the engine's threads never call into JavaScript. The
 window and the engine process talk over a `MessagePort`, so command traffic does not pass through
 the main process.
+
+### Staying awake
+
+While a capture runs or waits for its trigger, whoever started it and however many there are, the
+app keeps the computer from going to sleep by itself (#518): a computer that sleeps takes in no
+data, and a trigger that fires then is lost. The screen may turn off. It does so on battery too,
+so a trigger that is left waiting on a laptop uses up its battery.
+
+The engine counts the captures under way (`Underway`) where that can be asked without its lock,
+which a command that waits for a capture holds. A capture is counted from the start of its device
+until it is over, however it ends: complete, stopped, closed, failed or its analyser unplugged.
+The engine process looks four times a second and tells main (a message of its own, not a
+command), and main holds Electron's `powerSaveBlocker` (`prevent-app-suspension`) while the answer
+is yes. Main releases it too when the engine process ends, for whatever reason. The window says
+"Keeping the computer awake" meanwhile.
+
+It does not stop a sleep that somebody asks for: closing a laptop's lid, choosing Sleep, shutting
+down, or a battery that runs out. On Linux it needs a desktop that takes such a request. The
+engine without a window (`logica mcp --headless`, the other `logica` subcommands) does not keep
+the computer awake.
 
 ### Quitting
 

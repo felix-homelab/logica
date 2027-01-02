@@ -5,7 +5,7 @@
 //! takes.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -26,6 +26,33 @@ struct State {
     stops: Mutex<Vec<StopSignal>>,
     /// Devices the engine has set aside, by id, where they can be reached without its lock.
     aside: Mutex<Vec<(String, Aside)>>,
+}
+
+/// The captures that run or wait for their trigger, counted where they can be asked for without
+/// the engine's lock, which a command that waits for a capture holds. The app keeps the computer
+/// awake while there is one.
+#[derive(Clone, Default)]
+pub struct Underway(Arc<AtomicUsize>);
+
+impl Underway {
+    pub fn any(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
+
+    /// Counts one capture until what this returns is dropped, so that no way of ending one can
+    /// leave it counted.
+    pub(crate) fn count(&self) -> Counted {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Counted(self.0.clone())
+    }
+}
+
+pub(crate) struct Counted(Arc<AtomicUsize>);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 enum Aside {
@@ -157,6 +184,11 @@ impl Engine {
     /// The handle that says the program is quitting.
     pub fn ending(&self) -> Ending {
         self.ending.clone()
+    }
+
+    /// Whether any capture runs or waits for its trigger, for the host to keep beside the engine.
+    pub fn underway(&self) -> Underway {
+        self.underway.clone()
     }
 
     /// Sets aside the open devices with an output on, before a command that can hold the engine

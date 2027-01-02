@@ -91,6 +91,8 @@ command exists for agents and the command line too (ADR 0001).
 
 ## Built so far
 
+- The status line at the bottom says "Keeping the computer awake" while a capture runs or waits
+  for its trigger, which is when main holds the blocker (docs/architecture.md, "Staying awake").
 - The start screen: open a file (dialog, drop, recent files), the analysers the engine found, and
   how an agent connects.
 - The firmware update dialog (ADR 0016), for an analyser that waits in Logica's bootloader: the
