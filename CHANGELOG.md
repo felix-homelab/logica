@@ -9,6 +9,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- A triggered capture of 32 samples or fewer from a DLA with Logica's firmware holds the sample that
+  met the condition also when the capture design fires sooner than its usual window of samples
+  before the trigger, with the mark on it. The design of the released firmware does not do that, so
+  nothing changes with it. (#510)
 - A capture that failed says each thing once: why, then that what was captured is kept, only when
   something is, then the technical detail. Before, an unplugged analyser was reported with that
   sentence twice and the detail between them. (#505)
