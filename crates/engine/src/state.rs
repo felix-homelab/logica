@@ -313,6 +313,8 @@ pub struct Capture {
     pub hidden: BTreeSet<u32>,
     /// Of a ring capture: whether its decoders start at whole packets, and where they can.
     pub whole_packets: Option<WholePackets>,
+    /// What its device said it lost.
+    pub gaps: crate::gaps::Gaps,
     /// Changes not in any file yet: a capture from a device, or edits since the last open or save.
     pub unsaved: bool,
 }

@@ -8,6 +8,7 @@ pub mod commands;
 pub mod contract;
 pub mod end;
 pub mod engine;
+pub mod gaps;
 pub mod group;
 pub mod guard;
 mod intake;
@@ -20,7 +21,7 @@ pub mod starts;
 pub mod state;
 
 pub use contract::{Actor, CommandError, ErrorCode, Event, Invocation};
-pub use end::{Ended, Ending, Kept};
+pub use end::{Ended, Ending, Kept, Underway};
 pub use engine::{Engine, EngineConfig};
 
 /// The pretend device that waits for firmware (tests of the firmware update, here and in the

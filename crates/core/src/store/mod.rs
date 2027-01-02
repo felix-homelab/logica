@@ -19,6 +19,7 @@ pub mod edges;
 pub mod error;
 pub mod lod;
 mod read;
+pub mod words;
 mod write;
 
 pub use channels::CaptureStore;

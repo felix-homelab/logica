@@ -15,6 +15,7 @@ interface NativeEngine {
   shutdown(limitMs: number, promised: string[]): Promise<string>;
   keepCaptures(): Promise<string>;
   writingFiles(): boolean;
+  capturing(): boolean;
 }
 
 interface Native {
@@ -138,6 +139,14 @@ void (async () => {
     }
   }
 })();
+
+// main keeps the computer awake while a capture runs or waits for its trigger, whoever started it.
+// Looked at on a timer, as a command that waits for a capture keeps its events and answer back
+let capturing = false;
+setInterval(() => {
+  const now = engine.capturing();
+  if (now !== capturing) parent.postMessage({ type: 'capturing', capturing: (capturing = now) });
+}, 250);
 
 function startMcp(dataDir: string): void {
   try {

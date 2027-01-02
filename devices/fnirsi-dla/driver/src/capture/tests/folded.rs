@@ -245,6 +245,7 @@ fn samples_the_design_dropped_whole_are_gaps_in_sample_times_and_the_levels_are_
             .find(|note| note.contains("dropped"))
             .unwrap_or_else(|| panic!("a note on the drop: {:?}", sink.notes));
         let dropped = 1_000 * times;
+        assert_eq!(sink.gaps, [(first_times.len() as u64, u64::from(dropped))]);
         assert!(note.contains(&format!("{dropped} samples in one place")), "{note}");
         let at_ms = first_times.len() as f64 / 1e9 * 1e3;
         assert!(note.contains(&format!("{at_ms:.3} ms into the capture")), "{note}");
