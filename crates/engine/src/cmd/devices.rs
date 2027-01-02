@@ -744,7 +744,10 @@ fn launch(e: &mut Engine, i: &CaptureStartIn, ids: Vec<String>) -> Result<Runnin
         _underway: e.underway.count(),
     };
     if ring {
-        e.rings.insert(id);
+        e.rings.insert(id.clone());
+    }
+    if e.cfg.data_dir.is_some() {
+        e.working.insert(id);
     }
     Ok(running)
 }
