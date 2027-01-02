@@ -315,6 +315,9 @@ pub struct Capture {
     pub whole_packets: Option<WholePackets>,
     /// What its device said it lost.
     pub gaps: crate::gaps::Gaps,
+    /// The lost samples in which a trigger that Logica looked for may have happened, because it was
+    /// found in them or right after them.
+    pub trigger_lost: Option<std::ops::Range<Sample>>,
     /// Changes not in any file yet: a capture from a device, or edits since the last open or save.
     pub unsaved: bool,
 }

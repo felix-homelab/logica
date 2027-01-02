@@ -262,6 +262,7 @@ fn open(e: &mut Engine, id: &str) -> Result<(), CommandError> {
             outputs,
             output_queue,
             held,
+            wanted: None,
         },
     );
     crate::cmd::held::say(e, id);
@@ -589,7 +590,12 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
     if let Some(k) = &i.keep {
         k.check()?;
     }
-    let samples = ids.iter().filter_map(|id| e.devices.get(id).map(|d| d.samples)).min().unwrap_or(0);
+    // a trigger that Logica looks for is on the channels of the first device, and its capture has no
+    // length to show a fraction of until it fired
+    let wanted = e.devices.get(&i.device).and_then(|d| d.wanted.clone());
+    let ring = i.keep.is_some() || wanted.is_some();
+    let samples = ids.iter().filter_map(|id| e.devices.get(id).map(|d| d.samples)).min();
+    let samples = samples.filter(|_| wanted.is_none()).unwrap_or(0);
     let mut devs = Vec::new();
     for id in &ids {
         if let Some(dev) = e.devices.get_mut(id).and_then(|d| d.device.take()) {
@@ -609,13 +615,11 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
             // the working folder may not exist yet (a first start)
             let _ = std::fs::create_dir_all(dir);
             // a ring capture's working file is kept in segments, so what it drops leaves the disk
-            let backing: std::io::Result<Arc<dyn logica_core::io::RandomAccess>> = match &i.keep {
-                Some(_) => logica_formats::segmented::SegmentedFile::create(
-                    &work,
-                    logica_formats::segmented::SEGMENT,
-                )
-                .map(|f| Arc::new(f) as _),
-                None => logica_formats::fs::StdFile::create(&work).map(|f| Arc::new(f) as _),
+            let backing: std::io::Result<Arc<dyn logica_core::io::RandomAccess>> = if ring {
+                let segment = logica_formats::segmented::SEGMENT;
+                logica_formats::segmented::SegmentedFile::create(&work, segment).map(|f| Arc::new(f) as _)
+            } else {
+                logica_formats::fs::StdFile::create(&work).map(|f| Arc::new(f) as _)
             };
             match backing {
                 Ok(backing) => StoreTarget { backing, cache_budget: e.cfg.cache_budget },
@@ -697,9 +701,9 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         capture: id.clone(),
     };
     let intake = if e.cfg.intake_thread {
-        crate::intake::Handle::on_a_thread(feed, target, stop.clone(), guard)
+        crate::intake::Handle::on_a_thread(feed, target, stop.clone(), guard, wanted.clone())
     } else {
-        crate::intake::Handle::polled(feed, target, stop.clone(), guard)
+        crate::intake::Handle::polled(feed, target, stop.clone(), guard, wanted.clone())
     };
     let running = Running {
         devices: ids.clone(),
@@ -712,6 +716,7 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         samples,
         begun: false,
         opened: None,
+        stored: false,
         ended: false,
         slice: crate::engine::DECODE_SLICE,
         failed: None,
@@ -719,9 +724,10 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         warned: Vec::new(),
         limit: None,
         keep: i.keep.clone(),
+        wanted,
         _underway: e.underway.count(),
     };
-    if i.keep.is_some() {
+    if ring {
         e.rings.insert(id.clone());
     }
     if e.cfg.data_dir.is_some() {
