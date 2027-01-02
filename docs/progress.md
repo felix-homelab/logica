@@ -72,7 +72,7 @@ Logica
 │   │   ├── [x] Analyser panel, live capture, settings dialog, command palette, themes
 │   │   ├── [x] Firmware update dialog for an analyser in our bootloader
 │   │   ├── [ ] Saved capture presets
-│   │   ├── [ ] The computer kept awake while a capture runs or waits for its trigger (#518)
+│   │   ├── [x] The computer kept awake while a capture runs or waits for its trigger (#518; tried on macOS only)
 │   │   ├── [ ] The analysis views in detail; how panels dock; the minimum window size
 │   │   └── [ ] How components are documented and checked by eye
 │   └── [x] Packaging: installers per system, a smoke test of the packaged app, end-to-end tests

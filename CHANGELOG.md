@@ -9,6 +9,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- Logica keeps the computer from going to sleep while a capture runs or waits for its trigger, and
+  says so at the bottom of the window. The screen may turn off. Closing a laptop's lid still puts it
+  to sleep, and the engine without a window does not do this. (#529)
 - A FNIRSI DLA with Logica's firmware says which inputs it holds HIGH whatever is on their wires,
   in the device list and over MCP, where before such an input showed a steady HIGH without a word.
   Logica looks when connecting, and after a capture where that could have changed. The new commands
@@ -28,6 +31,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- Undoing an agent's view change made during a capture shows all of the capture instead of the
+  empty view it began with. `view.set` takes `whole` to ask for that view. (#527)
 - A capture started by a command, as an agent does, opens showing all of it instead of an empty
   view, and a short capture from the Capture button no longer ends showing only its first part or
   nothing. A view that was moved while capturing stays. (#522)

@@ -242,9 +242,11 @@ pub struct Running {
     pub limit: Option<LimitReached>,
     /// A ring capture: how much of the newest part it keeps.
     pub(crate) keep: Option<crate::cmd::devices::CaptureKeep>,
-    /// The view the capture was given when it began, as `(from, to)`. If it still has it when it
-    /// ends, nobody has set one, and it then shows all that is kept.
+    /// The view the capture was given when it began, or by an undo back to it, as `(from, to)`.
+    /// If it still has it when it ends, nobody has set one, and it then shows all that is kept.
     pub(crate) opened: Option<(Sample, Sample)>,
+    /// Counts the capture in [`Engine::underway`] until this is dropped.
+    pub(crate) _underway: crate::end::Counted,
 }
 
 /// The devices back, by id, and how the capture went.
@@ -289,6 +291,7 @@ pub struct Engine {
     next_id: u64,
     /// Set once the program quits ([`Engine::shut_down`]).
     pub(crate) ending: crate::end::Ending,
+    pub(crate) underway: crate::end::Underway,
     /// Captures to keep because it quits.
     pub(crate) quit_ended: Vec<String>,
     /// The ring captures, whose working file is several files.
@@ -380,6 +383,7 @@ impl Engine {
             revision: 0,
             next_id: 1,
             ending: Default::default(),
+            underway: Default::default(),
             quit_ended: Vec::new(),
             rings: BTreeSet::new(),
         }
@@ -455,6 +459,18 @@ impl Engine {
             return Err(self.missing(id));
         }
         Ok(self.captures.get_mut(id).expect("checked above"))
+    }
+
+    /// The view of a running capture that nobody has set (see [`Running::opened`]).
+    pub(crate) fn opened_view(&self, capture: &str) -> Option<(Sample, Sample)> {
+        self.running.iter().find(|r| r.capture == capture)?.opened
+    }
+
+    /// Makes `range` that view, if the capture is running.
+    pub(crate) fn set_opened_view(&mut self, capture: &str, range: (Sample, Sample)) {
+        if let Some(r) = self.running.iter_mut().find(|r| r.capture == capture) {
+            r.opened = Some(range);
+        }
     }
 
     /// What decodes of `c` may take of the memory for everything decoded.
