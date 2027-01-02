@@ -14,6 +14,7 @@
 //! slow device holds the others' data in memory until it catches up.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 use logica_core::capture::{ChannelInfo, Note, NoteLevel};
@@ -45,6 +46,16 @@ pub struct Member {
     pub device: Box<dyn Device>,
     /// The channel (physical number) that carries the shared signal, when lining up by one.
     pub align: Option<u32>,
+}
+
+/// Where several devices go as one. Each device speaks only for itself (`BlockSink::gap`), so the
+/// merger says whose gap it is.
+pub trait JoinedSink: BlockSink {
+    /// The device with the channels in `slots` lost `samples` from `at` on; those of the others have
+    /// their samples there.
+    fn gap_of(&mut self, _slots: Range<usize>, at: Sample, samples: u64) {
+        self.gap(at, samples);
+    }
 }
 
 /// What a device delivered, owned, from its thread.
@@ -288,7 +299,7 @@ impl Part {
 
 struct Merger<'a> {
     parts: Vec<Part>,
-    sink: &'a mut dyn BlockSink,
+    sink: &'a mut dyn JoinedSink,
     stop: &'a StopSignal,
     rate: f64,
     tol: f64,
@@ -571,23 +582,24 @@ impl Merger<'_> {
     }
 
     /// Tells the capture every gap that begins before `end` (capture clock), in order whichever device
-    /// it is of: the channels of the others have their samples there.
+    /// it is of, and the channels of that device.
     fn say_gaps(&mut self, end: Sample) {
         let mut gaps = Vec::new();
         for p in &mut self.parts {
+            let slots = p.slot_base..p.slot_base + p.pending.len();
             while let Some(&(from, to)) = p.gaps.front()
                 && p.line.at(from) < end as f64
             {
                 p.gaps.pop_front();
                 // as for edges, what the capture already reached is final
                 let place = |x: Sample| num::round(p.line.at(x).max(0.0)).max(self.emitted);
-                gaps.push((place(from), place(to)));
+                gaps.push((place(from), place(to), slots.clone()));
             }
         }
-        gaps.sort_unstable();
+        gaps.sort_by_key(|&(from, to, _)| (from, to));
         // one from before the capture's first sample is not of the capture
-        for (from, to) in gaps.into_iter().filter(|(from, to)| to > from) {
-            self.sink.gap(from, to - from);
+        for (from, to, slots) in gaps.into_iter().filter(|(from, to, _)| to > from) {
+            self.sink.gap_of(slots, from, to - from);
         }
     }
 
@@ -676,7 +688,7 @@ impl Drop for SaysPanic {
 
 /// Runs every member at once into `sink` as one capture and returns the devices with the result:
 /// the samples the capture reached, whether it was stopped, or why it failed.
-pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) -> RunResult {
+pub fn run(members: Vec<Member>, sink: &mut dyn JoinedSink, stop: &StopSignal) -> RunResult {
     let (tx, rx) = sync_channel::<(usize, Msg)>(QUEUE);
     let mut parts = Vec::new();
     let mut handles = Vec::new();
@@ -908,6 +920,15 @@ mod tests {
         end: Sample,
         notes: Vec<String>,
         gaps: Vec<(Sample, u64)>,
+        /// The channels each gap is on.
+        slots: Vec<Range<usize>>,
+    }
+
+    impl JoinedSink for Rec {
+        fn gap_of(&mut self, slots: Range<usize>, at: Sample, samples: u64) {
+            self.slots.push(slots);
+            self.gap(at, samples);
+        }
     }
 
     impl BlockSink for Rec {
@@ -1085,6 +1106,7 @@ mod tests {
         let mut rec = Rec::default();
         run(members(vec![a, b], false), &mut rec, &StopSignal::new()).1.unwrap();
         assert_eq!(rec.gaps, [(0, 3), (5_000, 10), (5_005, 100), (7_000, 1), (900_000, 5)]);
+        assert_eq!(rec.slots, [2..4, 0..2, 2..4, 2..4, 0..2], "each with its own channels");
     }
 
     #[test]

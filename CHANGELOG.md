@@ -31,6 +31,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- Closing a capture frees the disk space of its working file at once. Before, the file stayed until a
+  later start of Logica, which for a long capture could be many gigabytes. A file you saved or
+  opened is never removed. (#534)
 - Undoing an agent's view change made during a capture shows all of the capture instead of the
   empty view it began with. `view.set` takes `whole` to ask for that view. (#527)
 - A DLA with Logica's firmware no longer shows an earlier match of the trigger condition before the
