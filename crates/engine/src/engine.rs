@@ -22,6 +22,7 @@ use logica_protocols::protocol::Protocol;
 
 use crate::commands::spec;
 use crate::contract::{Actor, CommandError, ErrorCode, Event, HistoryEntry, Invocation, LimitStage, Undo};
+use crate::gaps::Gaps;
 use crate::guard::{Allowance, GuardConfig, Meter, Stage, Watch};
 use crate::intake::News;
 use crate::state::Capture;
@@ -525,6 +526,7 @@ impl Engine {
                 groups: BTreeMap::new(),
                 hidden: Default::default(),
                 whole_packets: None,
+                gaps: Default::default(),
                 // a capture from a device exists nowhere else; an opened file is on disk
                 unsaved,
             },
@@ -859,6 +861,12 @@ impl Engine {
         }
     }
 
+    /// What the device said it lost of `capture` so far, also while it runs. Not every device can
+    /// tell, and a file does not hold it: a capture opened from one has none here, only its notes.
+    pub fn gaps(&self, capture: &str) -> Option<&Gaps> {
+        self.captures.get(capture).map(|c| &c.gaps)
+    }
+
     /// Whether a capture is running.
     pub fn is_capturing(&self) -> bool {
         !self.running.is_empty()
@@ -899,7 +907,8 @@ impl Engine {
             }
             (News::Note(n), Some(c)) => c.meta.notes.push(n),
             (News::Trigger(at), Some(c)) => c.meta.trigger = Some(at),
-            (News::Note(_) | News::Trigger(_), None) => {}
+            (News::Gap { at, samples }, Some(c)) => c.gaps.add(at, samples),
+            (News::Note(_) | News::Trigger(_) | News::Gap { .. }, None) => {}
             (News::Failed(why), _) => r.failed = Some(why),
             (News::Limit { reached, amount, threshold }, _) if r.limit.is_none() => {
                 r.limit = Some(reached.clone());
@@ -1023,6 +1032,7 @@ impl Engine {
             return;
         }
         r.intake.keep_from(first);
+        c.gaps.drop_before(first);
         let mut shifted = Vec::new();
         for (id, d) in &mut c.decoders {
             shifted.push((id.clone(), d.drop_before(first)));

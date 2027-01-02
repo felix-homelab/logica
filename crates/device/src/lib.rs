@@ -356,6 +356,11 @@ pub trait BlockSink: Send {
     /// The sample the hardware trigger fired at, which becomes time 0; devices without a
     /// trigger never call it.
     fn trigger(&mut self, _at: Sample) {}
+    /// The device lost `samples` from `at` on: every level is only held across them. A driver that
+    /// can tell says each gap when it finds it, in order, after `begin` and before any block that
+    /// reaches past `at`, so that who reads the samples as they come knows which ones to trust. The
+    /// samples before `at` may still be to come. It is no replacement for the note at the end.
+    fn gap(&mut self, _at: Sample, _samples: u64) {}
 }
 
 /// A device's check of an output setting (index and ranges).

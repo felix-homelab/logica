@@ -417,7 +417,7 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   ([ADR 0024](adr/0024-the-intake-owns-a-running-captures-store.md)). The bound (64 MiB of data in flight,
   not a count of messages) holds memory steady: a device faster than the intake waits.
 - **No command holds up the intake**: it never needs the engine's lock. The engine gets a view of the store at most
-  every 20 ms and the rest as messages in order (begun, notes, trigger, failed, a limit reached, ended),
+  every 20 ms and the rest as messages in order (begun, notes, trigger, gaps, failed, a limit reached, ended),
   and takes both in when it polls: before every command, and 2 ms after the last poll while a capture
   runs. The capture is in the session from its first block, in the state `capturing`, so it can be
   drawn, measured and decoded while it grows. A command sees the capture as it was when it began.
@@ -462,7 +462,7 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   are from one MacBook with an M5 (`docs/development/benchmarks.md`, "On a busy computer").
 - **The capture guard** (ADR 0018) looks at most once a second while a capture runs: at the
   memory the engine counts for capture data (`CaptureStore::resident_bytes`, the cache, decoded
-  frames and value series) and the free space on the working folder's disk. It warns once per
+  frames, value series and gaps) and the free space on the working folder's disk. It warns once per
   capture and resource (a note and a `capture.limit` event with the time left at the current
   rate), and ends the capture past the end limit as a stop does, with `limit` naming the resource
   and the reason. Defaults: warn at half the machine's memory and end at three quarters; warn
@@ -500,6 +500,15 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   ([development/drivers.md](development/drivers.md#several-devices-in-one-capture)).
 - Every block carries its sample range. A capture that lost data, or cannot tell whether it did,
   says so in its notes, which the window and every MCP summary show.
+- **A gap is known while the capture runs** (#508): a driver that can tell what its device lost says
+  each gap when it finds it (`BlockSink::gap`), before the data that reaches past it, so that whoever
+  reads the samples as they come knows which ones only hold the level before. Our analyser's driver
+  does, for samples dropped in the analyser and for blocks lost on the way; FNIRSI's firmware gives no
+  sign of a loss. The engine keeps the gaps with the capture (`gaps.rs`), of a ring capture those in
+  the part it keeps, with a count for the whole capture; they take memory that the capture guard
+  counts. In a capture of several devices they are the gaps of all of them, on the capture's clock;
+  which device lost the samples is not said. Nothing outside the engine shows them yet, and a file
+  holds only the notes.
 - Measured throughput is in [development/benchmarks.md](development/benchmarks.md). Packed-sample
   ingest is single-threaded. It takes the samples a block of 4096 at a time: one pass finds the
   channels that change in the block, and only their bits are gathered into words and stored as a

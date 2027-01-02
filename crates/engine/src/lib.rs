@@ -8,6 +8,7 @@ pub mod commands;
 pub mod contract;
 pub mod end;
 pub mod engine;
+pub mod gaps;
 pub mod group;
 pub mod guard;
 mod intake;
