@@ -240,9 +240,7 @@ impl Intake {
                 if let Err(e) = data.apply(store) {
                     let why = match store.write_failure() {
                         // a full disk: nothing that arrived is lost (`CaptureStore::write_failure`)
-                        Some(_) => format!(
-                            "{e}. Everything until then is kept in memory and can be saved to another disk."
-                        ),
+                        Some(_) => format!("{e}. Save the capture to another disk."),
                         None => e.to_string(),
                     };
                     self.fail(why);

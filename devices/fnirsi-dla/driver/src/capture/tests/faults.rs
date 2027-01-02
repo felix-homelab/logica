@@ -172,7 +172,7 @@ impl Link for &mut Faulty {
                     StreamFault::Unplugged => {
                         self.gone = true;
                         return Err(DeviceError::new(format!(
-                            "The stream failed after {got} of {total} bytes. The analyser is not connected any more."
+                            "The stream failed after {got} of {total} bytes (the analyser is not connected any more)."
                         )));
                     }
                     StreamFault::Stalled | StreamFault::Damaged => {
@@ -181,7 +181,7 @@ impl Link for &mut Faulty {
                             self.bench.fake.commands.relay_damaged();
                         }
                         return Err(DeviceError::new(format!(
-                            "The stream failed after {got} of {total} bytes. The endpoint stalled."
+                            "The stream failed after {got} of {total} bytes (the endpoint stalled)."
                         )));
                     }
                     StreamFault::Short if !short_done => {
@@ -712,12 +712,13 @@ fn error_after(held: Duration, fault: StreamFault) -> String {
 #[test]
 fn a_capture_lost_because_the_program_was_held_up_says_so() {
     // the firmware from before #300 goes silent, the one after it ends the reads
-    for (fault, link) in [(StreamFault::Silent, None), (StreamFault::Stalled, Some("The endpoint stalled."))]
+    for (fault, link) in
+        [(StreamFault::Silent, None), (StreamFault::Stalled, Some("(the endpoint stalled)."))]
     {
         let error = error_after(Duration::from_secs(6), fault);
         assert!(error.contains("took nothing from the analyser for 6.0 s"), "{error}");
         assert!(!error.contains("stopped sending"), "{error}");
-        assert_eq!(error.contains("The link said"), link.is_some(), "{error}");
+        assert_eq!(error.contains(" Detail: "), link.is_some(), "{error}");
         assert!(link.is_none_or(|link| error.ends_with(link)), "{error}");
     }
 }
@@ -727,7 +728,7 @@ fn a_capture_lost_without_that_keeps_its_own_reason() {
     let short = Duration::from_millis(1_900);
     assert!(error_after(short, StreamFault::Silent).contains("the capture design stopped sending"));
     let error = error_after(short, StreamFault::Stalled);
-    assert!(error.contains("The endpoint stalled.") && !error.contains("took nothing"), "{error}");
+    assert!(error.contains("(the endpoint stalled).") && !error.contains("took nothing"), "{error}");
 }
 
 #[test]

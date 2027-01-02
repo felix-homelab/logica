@@ -27,7 +27,7 @@ export const growing = (state: string, decoders: readonly ({ decoding?: boolean 
 
 /** The session summary: anything recorded, captures, leases; views only from others. */
 export const sessionNeeds = (e: EngineEvent): boolean =>
-  ['state.changed', 'capture.done', 'capture.limit', 'lease.changed', 'device.disconnected'].includes(e.event) ||
+  ['state.changed', 'capture.done', 'capture.limit', 'lease.changed', 'device.disconnected', 'device.inputs'].includes(e.event) ||
   (e.event === 'view.changed' && e.actor !== 'user');
 
 /**
@@ -64,26 +64,13 @@ export function captureLimit(e: { event: string; stage?: string; message?: strin
 }
 
 /**
- * Why a capture failed, when that is what the event says, as a sentence for the person; null
- * otherwise. A capture started without waiting has no command left to fail when its device
- * gives up before the first data: the engine says so in the activity, with no history entry.
- * One that failed after data arrived ends with `capture.done` and its `failure`; the data is
- * kept, and the sentence says so. (`capture.done` with no samples is the first case again.)
+ * Why a capture failed, when that is what the event says, for the person; null otherwise. Every
+ * failed capture ends with `capture.done` and its `failure`, also one that got no data, which a
+ * capture started without waiting has no command left to fail for. The engine words it, with
+ * whether anything is kept, so nothing is added here.
  */
-export function captureFailure(e: {
-  event: string;
-  command?: string;
-  entry?: unknown;
-  summary?: string;
-  samples?: number;
-  failure?: string;
-}): string | null {
-  const sentence = (why: string) => `${why.trim()}${/[.!?]$/.test(why.trim()) ? '' : '.'}`;
-  if (e.event === 'capture.done' && e.failure && (e.samples ?? 0) > 0) {
-    return `The capture failed: ${sentence(e.failure)} What arrived until then is kept.`;
-  }
-  if (e.event !== 'command.executed' || e.command !== 'capture.start' || (e.entry !== null && e.entry !== undefined)) return null;
-  const m = /^the capture \S+ failed: (.+)$/s.exec(e.summary ?? '');
-  if (!m) return null;
-  return `The capture failed: ${sentence(m[1]!)}`;
+export function captureFailure(e: { event: string; failure?: string }): string | null {
+  if (e.event !== 'capture.done' || !e.failure) return null;
+  const why = e.failure.trim();
+  return `The capture failed: ${why}${/[.!?]$/.test(why) ? '' : '.'}`;
 }

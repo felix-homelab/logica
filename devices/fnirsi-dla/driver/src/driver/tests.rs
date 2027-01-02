@@ -816,3 +816,10 @@ fn a_filler_that_came_with_the_stop_is_not_read_again_when_closing() {
         .set_output(Output { index: 0, enabled: false, frequency_hz: 1.0, duty_percent: 0.0 })
         .expect("closing went straight to switching the outputs off");
 }
+
+#[test]
+fn fnirsis_firmware_is_not_asked_about_held_inputs_and_gets_no_reload() {
+    let mut device = opened(open_steps());
+    assert_eq!(device.held_inputs().unwrap(), None);
+    assert!(device.reload_fpga().is_err());
+}

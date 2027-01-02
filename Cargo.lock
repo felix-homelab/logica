@@ -435,7 +435,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "logica-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "logica-core",
  "logica-engine",
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "logica-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "logica-device"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "logica-core",
  "nusb",
@@ -473,11 +473,11 @@ version = "0.1.1"
 
 [[package]]
 name = "logica-dla-emulator"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "logica-dla-firmware"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "logica-dla-bootloader",
  "logica-fnirsi-dla-protocol",
@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "logica-engine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "crc32fast",
  "logica-core",
@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "logica-fnirsi-dla"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "crc32fast",
  "logica-core",
@@ -521,14 +521,14 @@ dependencies = [
 
 [[package]]
 name = "logica-fnirsi-dla-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "logica-formats"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "crc32fast",
  "logica-core",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "logica-mcp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytes",
  "getrandom",
@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "logica-node"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "logica-engine",
  "logica-mcp",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "logica-protocols"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "logica-core",
  "logica-formats",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "logica-synthetic"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "logica-core",
  "logica-device",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "logica-vla"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "logica-core",
  "logica-device",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "logica-vla-driver"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "logica-core",
  "logica-device",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "logica-vla-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "logica-weact-la-protocol"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "mach2"
@@ -1008,6 +1008,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1100,6 +1110,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",

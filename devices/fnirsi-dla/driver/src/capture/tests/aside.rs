@@ -283,7 +283,7 @@ fn every_way_a_capture_ends_takes_the_stream_s_reads_back_before_the_design_is_s
     // by a stream that fails, and the next capture runs
     wire.bus().fails_after = 0;
     let error = run(&StopSignal::new()).unwrap_err();
-    assert!(error.0.contains("Not responding."), "{error}");
+    assert!(error.0.contains("Not responding"), "{error}");
     wire.bus().fails_after = usize::MAX;
     run(&StopSignal::new()).unwrap();
 }

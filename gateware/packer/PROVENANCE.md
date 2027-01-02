@@ -48,3 +48,12 @@ issue #250, slice B4, from our own layout, our own `packed::ChangesEncoder` and 
 `word_packer`; no other encoder's source was looked at and nothing was taken from a patent. Built on the
 maintainer's build server; read for the README: the builds' figures and timing paths, not committed.
 No bitstream was made and no device was touched.
+
+## The packer that sends 128 bits a clock (2027-01-02)
+
+`rtl/wide_packer.v`, `rtl/wide_sender.v`, `rtl/changes_blocks.v`, `sim/wide_rate_tb.v`,
+`sim/check_rate.sh` and `fit/wide_fit_top.v` with its constraints and script were written by an AI agent
+(Claude) for issue #525, slice 1, from our own `changes_packer`, our own `packed::ChangesEncoder` and the
+trial sources of builds 472 to 481, which are ours too. Nothing else was looked at. Built on the
+maintainer's build server (482 to 485); read for the README: the builds' figures, not committed. No
+device was touched.

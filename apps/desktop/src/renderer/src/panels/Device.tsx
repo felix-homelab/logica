@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { count, hz, rate, time } from '../format.ts';
+import { afterReloadText, beforeReloadText, chipName, heldText } from '../heldinputs.ts';
 import { abilityFacts, aboutText, identityFacts, INCAPABLE, incapable, ownFirmware, wentOffText, type Fact } from '../deviceabout.ts';
 import { FirmwareBadge } from '../FirmwareBadge.tsx';
 import { FirmwareOffer } from '../FirmwareOffer.tsx';
@@ -297,6 +298,55 @@ function Outputs({ device }: { device: DeviceEntry }) {
   );
 }
 
+/** Inputs the analyser holds HIGH (#449), why that is no signal, and the reload that frees them. */
+function Held({ device }: { device: DeviceEntry }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // what the last reload did, said while the held inputs are still the ones it left
+  const [reloaded, setReloaded] = useState<{ text: string; left: string } | null>(null);
+  const held = device.heldInputs ?? [];
+  if (held.length === 0 && reloaded === null) return null;
+  const name = (ch: number) => channelLabel(device.capabilities, ch);
+  const reload = async () => {
+    setBusy(true);
+    setReloaded(null);
+    const r = await run('device.reload', { device: device.info.id });
+    if (r) setReloaded({ text: afterReloadText(held, r.held, name), left: r.held.join() });
+    setBusy(false);
+    await refresh();
+  };
+  return (
+    <section className="form" aria-labelledby="dev-held">
+      <div className="form__head">
+        <h3 id="dev-held">
+          <span className="held-mark" aria-hidden="true" /> Held HIGH
+        </h3>
+      </div>
+      <p className="note" role="status">
+        {busy ? 'Reloading the FPGA…' : reloaded?.left === held.join() ? reloaded.text : heldText(held, name)}
+      </p>
+      {held.length > 0 && (
+        <Button size="sm" isDisabled={busy || device.capturing} onPress={() => setConfirm(true)}>
+          Reload the FPGA…
+        </Button>
+      )}
+      <Confirm
+        isOpen={confirm}
+        title="Reload the FPGA?"
+        confirmLabel="Reload"
+        cancelLabel="Not now"
+        onCancel={() => setConfirm(false)}
+        onConfirm={() => {
+          setConfirm(false);
+          void reload();
+        }}
+      >
+        {beforeReloadText(held, name, device.outputs.some((o) => o.enabled))}
+      </Confirm>
+    </section>
+  );
+}
+
 function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] }) {
   const caps: Caps = device.capabilities;
   const [stored, setStored] = useState<Stored>(() => load(device));
@@ -468,13 +518,24 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
             )}
           </div>
           <div className="chips" role="group" aria-labelledby="dev-channels">
-            {caps.channels.map((ch) => (
-              <Chip key={ch} label={`${ch} ${channelLabel(caps, ch)}`} isSelected={plan.channels.includes(ch)} onChange={(on) => toggle(ch, on)}>
-                {ch}
-              </Chip>
-            ))}
+            {caps.channels.map((ch) => {
+              const held = device.heldInputs?.includes(ch) ?? false;
+              return (
+                <Chip
+                  key={ch}
+                  label={chipName(ch, channelLabel(caps, ch), held)}
+                  {...(held ? { tooltip: `${channelLabel(caps, ch)} held HIGH` } : {})}
+                  isSelected={plan.channels.includes(ch)}
+                  onChange={(on) => toggle(ch, on)}
+                >
+                  {ch}
+                  {held && <span className="held-mark held-mark--corner" aria-hidden="true" />}
+                </Chip>
+              );
+            })}
           </div>
         </section>
+        {device.connected && <Held key={`held ${device.info.id}`} device={device} />}
         {(caps.triggerLevels ?? 0) > 0 && <Trigger caps={caps} plan={plan} seconds={length.untilStopped ? null : length.seconds} onPlan={setPlan} />}
         {others.length > 0 && (
           <section className="form" aria-labelledby="dev-along">
