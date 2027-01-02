@@ -115,6 +115,18 @@ export function designAt(root, commit, from = PINS) {
     // Anywhere in the line: a loop could name files too.
     const adds = /\badd_|\bsource\b/.test(line);
     if (line.startsWith('#') || (!adds && !/\$\{?here\b/.test(line))) continue;
+    // A script of checks that runs in the build. It counts as part of the design, and must not
+    // bring in a further file.
+    const sourced = /^source "\$here\/([\w./-]+\.tcl)"$/.exec(line)?.[1];
+    if (sourced) {
+      const path = posix.join(posix.dirname(pins.script), sourced);
+      if (path.startsWith('..')) stop(`${pins.script} has a line that this script cannot follow to a file: ${quoted(line)}. Teach designAt() to read it.`);
+      const code = take(path).split('\n').filter((l) => !l.trim().startsWith('#'));
+      if (code.some((l) => /\badd_(design|constraint)\b|\bsource\b|\$\{?here\b/.test(l))) {
+        stop(`${path} reads a further file, which would go unnoticed when it changes. Teach designAt() to follow it.`);
+      }
+      continue;
+    }
     // Constraints that the script puts together from files, each named in a line of its own.
     if (line === 'add_constraint $merged') {
       merged = true;

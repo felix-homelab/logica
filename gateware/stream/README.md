@@ -97,7 +97,9 @@ credit. Where it stands in the whole is in [the gateware note](../README.md).
   the words and the data lines' drive leave through registers of the same kind, so all of
   them change where the clock to the MCU falls. `HALF` = 1 makes the link's clock at half
   the MCU's instead, 60 MHz, in plain logic, as it was until 2026-12-18. `MCU_CLOCK` = 0
-  runs it on the oscillator instead. With the output registers the probe is on the data
+  runs it on the oscillator instead. The MCU's request, valid and data are taken where the
+  link's clock falls and handed on where it rises (2027-01-01, not yet run on a device;
+  [the link's timing](../fast/README.md#the-links-timing)). With the output registers the probe is on the data
   lines only with `PROBE` = 2 (below).
 - **Two clocks, crossed at the buffers.** Samples, packer and the filling of the buffers run
   on the sampling clock, the link on the MCU's clock. Each buffer has a toggle on each
