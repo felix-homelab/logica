@@ -185,6 +185,10 @@ event: "lease.changed"
 holder?: (Actor | null)
 } | {
 device: string
+event: "device.inputs"
+held: number[]
+} | {
+device: string
 event: "device.disconnected"
 } | {
 device: string
@@ -234,10 +238,12 @@ inputs: {
 "decoder.remove": DecoderRef
 "decoder.stacks": DecoderRef
 "decoder.update": DecoderUpdateIn
+"device.checkInputs": DeviceRef
 "device.configure": DeviceConfigureIn
 "device.connect": DeviceRef
 "device.disconnect": DeviceRef
 "device.list": Nothing
+"device.reload": DeviceRef
 "file.open": FileOpenIn
 "file.save": FileSaveIn
 "firmware.inspect": FirmwareIn
@@ -290,10 +296,12 @@ outputs: {
 "decoder.remove": Nothing
 "decoder.stacks": DecoderStacksOut
 "decoder.update": DecoderUpdateOut
+"device.checkInputs": HeldInputs
 "device.configure": Nothing
 "device.connect": DeviceEntry
 "device.disconnect": Nothing
 "device.list": DeviceListOut
+"device.reload": HeldInputs
 "file.open": CaptureOut
 "file.save": FileSaveOut
 "firmware.inspect": FirmwarePlan
@@ -1966,6 +1974,12 @@ after: number
 before: number
 code: ProblemCode
 }
+export interface HeldInputs {
+/**
+ * The channels held HIGH; a signal above about 9 V looks the same. Empty: none.
+ */
+held: number[]
+}
 export interface DeviceEntry {
 capabilities: Capabilities
 /**
@@ -1978,6 +1992,12 @@ connected: boolean
  * unexpectedly), until it is connected again. Its outputs are then not known to be off.
  */
 disconnectedWhy?: (string | null)
+/**
+ * The connected analyser's inputs that it holds HIGH whatever is on their wires (or whose
+ * signal is above the highest threshold, about 9 V); empty when none. Absent when the device
+ * is not connected or cannot tell.
+ */
+heldInputs?: (number[] | null)
 /**
  * Who holds the lease, if anyone.
  */

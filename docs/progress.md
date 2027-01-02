@@ -18,10 +18,11 @@ Details are in the document each branch names.
 Logica
 │
 ├── [x] Releases
-│   ├── [x] Logica 0.4.0 (2026-12-30); CHANGELOG.md has each release
+│   ├── [x] Logica 0.5.0 (2027-01-01); CHANGELOG.md has each release
 │   ├── [x] DLA bootloader 0.1.1 (2026-12-27), one image for both models
 │   └── [x] DLA firmware 0.1.0 (2026-12-31, signed tag dla-firmware-v0.1.0): one MCU
-│           firmware, and an FPGA design and so a package for each model
+│           firmware, and an FPGA design and so a package for each model. DLA firmware 0.1.1
+│           (2027-01-01): new MCU firmware, the FPGA designs' sources unchanged
 │
 ├── [x] The application
 │   ├── [x] Engine (crates/core, protocols, formats, device, engine)
@@ -71,6 +72,7 @@ Logica
 │   │   ├── [x] Analyser panel, live capture, settings dialog, command palette, themes
 │   │   ├── [x] Firmware update dialog for an analyser in our bootloader
 │   │   ├── [ ] Saved capture presets
+│   │   ├── [ ] The computer kept awake while a capture runs or waits for its trigger (#518)
 │   │   ├── [ ] The analysis views in detail; how panels dock; the minimum window size
 │   │   └── [ ] How components are documented and checked by eye
 │   └── [x] Packaging: installers per system, a smoke test of the packaged app, end-to-end tests
@@ -167,7 +169,9 @@ Logica
     │   ├── [~] Restarts the FPGA once after plugging in, so that the inputs see a signal that
     │   │       begins later (#449): on one device with a trial image, no silent input in 14
     │   │       of 14 cold plug-ins; the package of 0.1.0 in 10 of 10 (2026-12-30). A wire above
-    │   │       about 2 V while plugging in can still leave its input stuck HIGH (#457)
+    │   │       about 2 V while plugging in can still leave its input stuck HIGH (#457).
+    │   │       Logica names held inputs and reloads the FPGA on request (engine and MCP;
+    │   │       tested without a device)
     │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
     │   │       it is on USB 2, and the device list says it in words (#240): on a device
     │   │       (2026-12-25) for a silent design and for "asked"; the other reasons tested on
@@ -181,8 +185,8 @@ Logica
     │   │       built and tested on the computer; installed on 2026-12-24, the light seen
     │   │       by no one. With 0.1.0 the outputs went off by themselves on a device about
     │   │       4 s after a frozen or killed program while idle, about 7 s during a capture
-    │   │       (2026-12-31, one try each in a capture); longer than the 5 s meant, a fix is
-    │   │       planned for 0.1.1
+    │   │       (2026-12-31, one try each in a capture); longer than the 5 s meant; 5 s from
+    │   │       0.1.1 (tried with a trial build of its code)
     │   ├── [x] Loads an FPGA design over USB without writing the flash, by answering the
     │   │       FPGA in the flash's place. Done on a device, with our own designs (again
     │   │       on 2026-12-24 with firmware 0.1.0)
@@ -266,19 +270,27 @@ Logica
     │       │       off after errors and on close. On a DLA-32 Plus with 0.1.0 (2026-12-31,
     │       │       driver of v0.4.0 through a bench tool): 1 Hz to 20 MHz, 0 to 100 %, each
     │       │       alone and all four, also beside captures; on one DLA-16 Plus with a trial
-    │       │       build on, off and off after unplugging (2026-12-29). Not run: from the
-    │       │       app's window, a cable pulled with an output on, a real sleep (#430)
-    │       ├── [~] The outputs changed while a capture runs, with firmware after 0.1.0 (#470):
+    │       │       build on, off and off after unplugging (2026-12-29). Not run with 0.1.0: from the
+    │       │       app's window, a cable pulled with an output on; both tried on 2027-01-01 with a
+    │       │       trial build of 0.1.1's code. Not run: a real sleep (#430)
+    │       ├── [~] The outputs changed while a capture runs, from firmware 0.1.1 (#470):
     │       │       on one DLA-32 Plus with a trial build through a bench tool (2026-12-31),
-    │       │       8,190 changes in captures of 60 s, none lost and no edge wrong. Not run: on a
-    │       │       DLA-16 Plus, from the app's window
+    │       │       8,190 changes in captures of 60 s, none lost and no edge wrong, then 157,405 in
+    │       │       4 h 22 min; one change from the app's window (2027-01-01). Not run: on a
+    │       │       DLA-16 Plus
     │       ├── [~] The threshold in volts from the app, on the DLA-32 Plus from -5.1 V to +5.1 V;
     │       │       0.3 V to 3.0 V right on a device, and 0.8, 1.5, 2.2 and 2.9 V with 0.1.0
     │       │       (2026-12-30); voltages beyond 0.2 to 3.1 V are not checked against a wire.
     │       │       On the DLA-16 Plus it is fixed with Logica 0.4.0; from Logica 0.5.0 it
     │       │       can be chosen there too, not run on that model (#431, #469)
-    │       ├── [ ] Capture on USB 2 (#472)
-    │       └── [ ] Buffer mode: the analyser's memory (#471)
+    │       ├── [ ] Capture on USB 2 (#472): released from about 10 MB/s, without waiting for
+    │       │       Buffer mode
+    │       ├── [ ] A chosen time kept before the trigger, in the analyser's memory (#509) or by
+    │       │       Logica (#508), with repeated triggering as an option
+    │       ├── [ ] Buffer mode: the analyser's memory (#471), after #509, with packing at the
+    │       │       three fastest rates from its first version
+    │       └── [ ] Released doubled rates, for both models at once (#513), after the FPGA's
+    │               path to the memory is wider
     │
     ├── [~] Gateware for the FPGA (gateware/)
     │   ├── [x] Tools: Pango Design Suite builds our designs on the maintainer's build
@@ -441,6 +453,10 @@ Logica
     │   │   │   │       bench's reference. On a device every sample and edge right at the
     │   │   │   │       release's rates, and the levels are settled (2026-12-27); 12 hours in a row
     │   │   │   │       with DLA firmware 0.1.0 (2026-12-31). Open: the app's window
+    │   │   │   ├── [~] 128 bits a clock into the memory, for the doubled rates (#525):
+    │   │   │   │       the packer with four slots and its sender as parts, bit for bit against
+    │   │   │   │       the reference and without a loss at 512 MB/s, in simulation. Open: the
+    │   │   │   │       fast design's use of it, and a device
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
@@ -544,10 +560,12 @@ Logica
 
 Plans, as GitHub milestones, without dates:
 
-- **DLA firmware 0.1.1:** the threshold on both models (#431), the trigger's last tests (#429),
-  the rest of the PWM test (#430), the outputs off in time during a capture, and changed while a
-  capture runs (#470).
-- **DLA firmware 0.2.0:** a new FPGA design: doubled stream rates with denser packing (#250,
-  #372), stuck inputs freed while it runs (#457, #449), and the timing between the inputs (#372).
-- **DLA firmware 0.3.0:** Buffer mode (#471), capture on USB 2 (#472), USB IDs of our own (#326),
-  and bootloader updates from Logica (#439).
+- **After DLA firmware 0.1.1:** what of the tests is still open: the threshold (#431), the trigger
+  (#429) and the PWM outputs (#430, #470), above all on a DLA-16 Plus.
+- **DLA firmware 0.2.0:** a new FPGA design: denser packing (#250), stuck inputs freed while
+  it runs (#457, #449), and the timing between the inputs (#372). A capture whose USB connection
+  resets ends cleanly (#490); resuming it with a marked gap is examined later.
+- **DLA firmware 0.3.0:** a chosen time before the trigger, with repeated triggering as an option
+  (#508, #509), Buffer mode (#471), a wider path to the memory and with it the doubled stream
+  rates (#513), capture on USB 2 (#472), USB IDs of our own (#326), and bootloader updates from
+  Logica (#439).

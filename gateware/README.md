@@ -40,7 +40,8 @@ not the app's (ADR 0022). The first release of that package, DLA firmware 0.1.0,
   routed for the PGL22G it takes under 5 % of the LUTs and two or three block RAMs and reaches
   116 MHz when asked for 100 MHz and about 160 MHz at most (2026-12-15); it takes one sample in a clock cycle. A second one,
   `word_packer`, takes a word of up to eight samples a clock, for `fast/` (2026-12-20,
-  simulated; it has since run on a device inside `fast/`).
+  simulated; it has since run on a device inside `fast/`). `wide_packer` sends its blocks 128 bits a
+  clock into the memory, for the doubled rates (2027-01-02, simulated; no design has it yet).
 - [`stream/`](stream/README.md) puts the two together: a test pattern sampled at up to
   100 MS/s on 100 MHz from the FPGA's PLL, packed by the packer and sent one block in a frame over the link. The link
   first ran at 60 MHz (236 MB/s, measured 2026-12-15) and since 2026-12-18 runs at 120 MHz, the MCU's own
@@ -125,7 +126,9 @@ not the app's (ADR 0022). The first release of that package, DLA firmware 0.1.0,
 
 `release.json` says which design a release carries and what its build must be like. Nothing else
 names it: another design, build script, seed or interface number is a change to this file, in a
-reviewed pull request. `node scripts/gateware-build.mjs --commit <commit> --out <folder>` has the
+reviewed pull request. The project it names, `felix-homelab/logica-ci`, is for GitHub's release
+runs and the maintainer's release path alone; trial builds and simulations go into
+`felix-homelab/logica`. `node scripts/gateware-build.mjs --commit <commit> --out <folder>` has the
 maintainer's build server build that commit, and keeps the bitstream only when all of this holds.
 `release-dla16.json` says the same for the DLA-16 Plus's design, and
 `--pins gateware/release-dla16.json` takes it instead:

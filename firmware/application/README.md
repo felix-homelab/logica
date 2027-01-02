@@ -487,7 +487,8 @@ Beside commands of the host:
   left no input silent (one round; 25 with the firmware from before).
 - A command that takes the supply or the FPGA in hand ends the firmware's own restart, as what the
   host loads next would be lost. If it comes before the design has answered, in the first 2 s, the
-  inputs stay held until the next `supply reload`. Logica sends no such command.
+  inputs stay held until the next `supply reload`. Logica sends one only when asked
+  (`device.reload`, which the window offers for inputs that are held), long after those first seconds.
 - A command for the link during the restart waits until the supply is back, not until the design has
   loaded, about 1.9 s later. A capture sent in that time finds no design. Only a host that had the link in
   the first seconds and then left it for 1 s can meet this.
@@ -612,9 +613,9 @@ bench tool, not through Logica's window, P0 to P3 measured by the test board.
 
 - **Off took longer during a capture** than the 5 s meant: the 2 s after which the firmware gives a stalled
   stream up, plus the 5 s. The code says so and the emulator shows it. It is changed in the firmware after
-  0.1.0 (#470), and took 5.0 s with a trial image there, 6 of 6.
+  0.1.0, in 0.1.1 (#470), and took 5.0 s with a trial image there, 6 of 6.
 - **A change during a capture** was not run: with 0.1.0 the driver offers no way to take one, and by the
-  code the engine refuses it with the reason. It is not made after the capture. The firmware after 0.1.0
+  code the engine refuses it with the reason. It is not made after the capture. Firmware 0.1.1
   passes one on (#470).
 - **Not tested:** the cable pulled with an output on, a computer that really sleeps, the outputs from
   Logica's window, aligned outputs, the state right after power-on and after loading the design, pulses
@@ -1366,14 +1367,30 @@ their trigger. The design's count of refused frames rose by 4, 10 and 29 for 585
 channels and 50, 10 and 20 MS/s, not at 8, 4 and 2 channels, and not without changes or without a relay.
 
 On the same analyser with trial 0.0.208 (2026-12-31 to 2027-01-01), which has the wait and the rest of
-what is meant for 0.1.1: 14 captures of 60 s with a change every 100 ms, 8,190 changes in six modes, 7 of
+the code of 0.1.1 (another version number): 14 captures of 60 s with a change every 100 ms, 8,190 changes in six modes, 7 of
 the captures at 32 channels and 20 MS/s. All were whole, with 80.0 billion edges and none wrong, and
 each change was seen on the pin, after 7 ms as a rule (median) and 17 ms at most. 5,920 more changes at
 20 MS/s ended no capture either. Changed before a trigger: 100 of 100. The outputs went off 5.0 s after a
 program was frozen or killed in a capture, and 3.0 s before a trigger, which was about 5 s after the
 driver's last word; one try each.
 
-**Not tested:** the relay's highest rate with this image, a DLA-16 Plus, captures over 60 s.
+Later on 2026-12-31 and 2027-01-01 with the same image, from the driver of `main`:
+
+- **4 h 22 min in one capture after the other,** up to an hour each, in seven modes, an output changed
+  every 100 ms: 157,405 changes, all seen on the pin (31 ms at most), 1.46 trillion edges and none
+  wrong, no early end, no drop. The link reported 367 refused frames and 168 bad frames or
+  overflows, none of which cost a block.
+- **The relay rate:** 301.2, 304.6 and 305.2 MB/s with the release pattern design, every block right.
+- **After the analyser was unplugged and plugged in:** the four outputs low before any command to
+  the analyser, and captures right on all 32 inputs in six modes.
+- **A change from Logica's window** (the app of 0.5.0) in a 60 s capture at 32 channels and 50 MS/s:
+  on, another frequency, another duty and off, each seen on the pin. Its edges were not compared.
+- **The cable pulled during a capture** with two outputs on: the capture ended, the outputs were low
+  by the time the computer saw the analyser gone, and after plugging in again they stayed off and
+  two captures were right.
+
+**Not tested:** a DLA-16 Plus, a computer that sleeps during a capture, and a block really lost on a
+device.
 
 ### A command while a stream runs (changed on 2026-12-24, still breaks the stream)
 

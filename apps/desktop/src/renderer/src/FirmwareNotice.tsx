@@ -3,6 +3,7 @@
 // is downloaded or written from here without the person asking.
 import { useState } from 'react';
 import { Button, Sheet } from '@logica/ui';
+import { ReleaseNotes } from './ReleaseNotes.tsx';
 import { downloadable, offerFor, shown } from './firmwareoffer.ts';
 import { dismissFirmware, openFirmware, useStore } from './store.ts';
 
@@ -37,7 +38,7 @@ export function FirmwareNotice() {
         isOpen={reading}
         onClose={() => setReading(false)}
       >
-        <pre className="firmware__news">{release.news || 'The release says nothing about what changed.'}</pre>
+        <ReleaseNotes notes={release.news} empty="The release says nothing about what changed." />
         <p>
           <a href={release.page} target="_blank" rel="noreferrer">
             Open the release page

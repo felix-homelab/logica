@@ -1,6 +1,6 @@
 // The firmware update dialog against the built app and the real engine, with the engine's pretend
 // device that waits for firmware (LOGICA_TEST_FIRMWARE_DEVICE). No hardware is involved.
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
@@ -228,6 +228,28 @@ test('a newer firmware release is told for an older one of ours, and can be read
   await expect(page.getByRole('status', { name: 'New firmware' })).toHaveCount(0);
   // the same day it is not asked again
   expect(hub!.asked).toHaveLength(3);
+  await app.close();
+});
+
+test('what is new reads as headings and a list, and scrolls by keyboard', async () => {
+  const releases = await published();
+  const news = readFileSync(join(__dirname, '../test/fixtures/dla-firmware-0.1.0-news.md'), 'utf8');
+  hub!.publish('0.1.0', (d) => ({ ...d, news: `${news}\n\n### Fixed\n\n- <img src=x onerror=alert(1)> stays **text**, as \`this\` does.` }));
+  const { app, page } = await start([], { env: { ...releases, LOGICA_TEST_DLA: 'runs Logica 0.0.9' } });
+  await page.getByRole('status', { name: 'New firmware' }).getByRole('button', { name: 'What is new' }).click();
+  const dialog = page.getByRole('dialog', { name: 'DLA firmware 0.1.0' });
+  await expect(dialog.getByRole('heading', { level: 2, name: 'DLA firmware 0.1.0' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(['Added', 'Fixed']);
+  await expect(dialog.getByRole('listitem').first()).toContainText('A capture is sent to the computer while it runs');
+  await expect(dialog.getByRole('listitem').last()).toHaveText('<img src=x onerror=alert(1)> stays text, as this does.');
+  await expect(dialog.locator('img')).toHaveCount(0);
+  await expect(dialog).not.toContainText('###');
+  await themes(page, "0.1.0's notes", 'release-notes');
+  const body = dialog.locator('.lg-dialog__body');
+  await body.focus();
+  await page.keyboard.press('End');
+  await expect(dialog.getByRole('listitem').last()).toBeInViewport({ ratio: 1 });
+  await shot(page, 'release-notes-end');
   await app.close();
 });
 

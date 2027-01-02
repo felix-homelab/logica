@@ -1470,7 +1470,7 @@ fn redo_after_several_undos_goes_forward_in_order() {
     assert_eq!(o["entry"]["id"], ids[1]);
 }
 
-/// A capture of the synthetic device, whose view starts empty while it streams.
+/// A capture of the synthetic device, which ends showing all of it.
 fn synthetic_capture(e: &mut Engine) -> String {
     let dev = json!({ "device": "synthetic/mix" });
     run(e, &agent(), "device.connect", dev);
@@ -1489,15 +1489,15 @@ fn moving_the_view_of_a_capture_from_a_device_is_undone() {
     let mut e = Engine::new(EngineConfig { synthetic: true, ..EngineConfig::default() });
     let c = synthetic_capture(&mut e);
     let view = |e: &mut Engine| capture(&session(e), &c)["view"].clone();
-    let empty = view(&mut e);
-    assert_eq!((&empty["from"], &empty["to"]), (&json!(0), &json!(0)));
+    let whole = view(&mut e);
+    assert_eq!((&whole["from"], &whole["to"]), (&json!(0), &json!(200_000)));
     run(&mut e, &agent(), "view.set", json!({ "capture": c, "from": 100, "to": 900 }));
     run(&mut e, &agent(), "history.undo", json!({}));
-    assert_eq!(view(&mut e), empty);
+    assert_eq!(view(&mut e), whole);
     run(&mut e, &agent(), "history.redo", json!({}));
     assert_eq!(view(&mut e)["to"], 900);
     run(&mut e, &agent(), "history.undo", json!({}));
-    // a marker that moves the empty view shows the whole capture around it, not one sample
+    // a marker that moves the view keeps its width, here the whole capture
     run(
         &mut e,
         &agent(),

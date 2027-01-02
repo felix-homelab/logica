@@ -12,6 +12,9 @@ interface NativeEngine {
   nextEvents(timeoutMs: number): Promise<string>;
   startMcp(dataDir: string): number;
   stopMcp(): void;
+  shutdown(limitMs: number, promised: string[]): Promise<string>;
+  keepCaptures(): Promise<string>;
+  writingFiles(): boolean;
 }
 
 interface Native {
@@ -64,6 +67,34 @@ interface Call {
 
 const failure = (id: number, message: string) => ({ id, response: JSON.stringify({ ok: false, error: { code: 'failed', message } }) });
 
+let writes = 0;
+function sayWriting(change: number): void {
+  writes += change;
+  parent.postMessage({ type: 'writing', writing: writes > 0 });
+}
+
+/**
+ * The orderly end (docs/architecture.md, "Quitting") in two steps: "closed" once every device is
+ * closed, with how many captures are still to be saved, and "ended" once they are.
+ */
+async function shutdown(limitMs: number, promised: string[]): Promise<void> {
+  let toKeep = 0;
+  let lost: string[] = [];
+  try {
+    // a file being saved is waited for, however long it takes, and main says so
+    if (engine.writingFiles()) parent.postMessage({ type: 'waiting' });
+    const closed = JSON.parse(await engine.shutdown(limitMs, promised)) as { toKeep: number; problems: string[] };
+    toKeep = closed.toKeep;
+    parent.postMessage({ type: 'closed', toKeep, problems: closed.problems });
+    if (toKeep > 0) lost = (JSON.parse(await engine.keepCaptures()) as { problems: string[] }).problems;
+    stopMcp();
+  } catch (e) {
+    lost = toKeep > 0 ? [`The capture could not be kept: ${String(e)}`] : [];
+    console.error(`The engine could not end in an orderly way: ${String(e)}`);
+  }
+  parent.postMessage({ type: 'ended', lost });
+}
+
 function serve(port: MessagePortMain): void {
   ports.add(port);
   port.on('message', (e) => {
@@ -76,11 +107,17 @@ function serve(port: MessagePortMain): void {
       port.postMessage(failure(id, err instanceof TypeError ? `The input of ${command} cannot be sent to the engine.` : (err as Error).message));
       return;
     }
+    // main asks before quitting while firmware is written, which would cut the update off
+    const writing = command === 'firmware.update';
+    if (writing) sayWriting(1);
     // a window is the person: every command from it carries the actor "user" (docs/architecture.md)
     engine
       .execute('user', command, text)
       .then((response) => port.postMessage({ id, response }))
-      .catch((err: unknown) => port.postMessage(failure(id, `The engine failed on ${command}: ${String(err)}`)));
+      .catch((err: unknown) => port.postMessage(failure(id, `The engine failed on ${command}: ${String(err)}`)))
+      .finally(() => {
+        if (writing) sayWriting(-1);
+      });
   });
   port.on('close', () => ports.delete(port));
   port.start();
@@ -119,10 +156,11 @@ function stopMcp(): void {
 }
 
 parent.on('message', (e) => {
-  const msg = (e.data ?? {}) as { type?: string; dataDir?: string; file?: DownloadedFile };
+  const msg = (e.data ?? {}) as { type?: string; dataDir?: string; file?: DownloadedFile; limitMs?: number; promised?: string[] };
   if (msg.type === 'port' && e.ports[0]) serve(e.ports[0]);
   else if (msg.type === 'mcp-start' && msg.dataDir) startMcp(msg.dataDir);
   else if (msg.type === 'mcp-stop') stopMcp();
+  else if (msg.type === 'shutdown') void shutdown(msg.limitMs ?? 0, msg.promised ?? []);
   else if (msg.type === 'downloaded' && msg.file) downloads.set(msg.file.name, msg.file);
 });
 

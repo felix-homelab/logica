@@ -442,7 +442,14 @@ export function connect(): () => void {
   window.addEventListener('error', onError);
   window.addEventListener('unhandledrejection', onRejection);
   // main asks before closing which captures would lose work
-  bridge().provideUnsaved(() => (get().session?.captures ?? []).filter((c) => c.unsaved).map((c) => c.title));
+  bridge().provideUnsaved(() => {
+    const unsaved = (get().session?.captures ?? []).filter((c) => c.unsaved);
+    return {
+      titles: unsaved.map((c) => (c.state === 'capturing' ? `${c.title} (capturing: it is stopped and kept)` : c.title)),
+      // what is said to be kept here is kept, also if it ends before the answer
+      capturing: unsaved.filter((c) => c.state === 'capturing').map((c) => c.id),
+    };
+  });
 
   refresh();
   const system = window.matchMedia('(prefers-color-scheme: dark)');
@@ -558,10 +565,10 @@ export function onEngineEvent(listener: (e: EngineEvent) => void): () => void {
 /** How often the window looks for devices while devices are on screen. */
 export const DEVICE_WATCH_MS = 2000;
 
-type Listed = { info: { id: string; needsFirmware?: boolean; waiting?: string | null; problem?: string | null; firmware?: string | null }; connected: boolean; capturing: boolean; holder?: string | null; outputs?: { enabled: boolean }[] };
+type Listed = { info: { id: string; needsFirmware?: boolean; waiting?: string | null; problem?: string | null; firmware?: string | null }; connected: boolean; capturing: boolean; holder?: string | null; outputs?: { enabled: boolean }[]; heldInputs?: number[] | null };
 // an analyser that got its firmware keeps its id: what changes is that it no longer waits
 const listed = (devices: Listed[]): string =>
-  JSON.stringify(devices.map((d) => [d.info.id, d.connected, d.capturing, d.holder ?? null, d.info.waiting ?? null, d.info.problem ?? null, d.info.firmware ?? null, d.outputs?.map((o) => o.enabled) ?? []]));
+  JSON.stringify(devices.map((d) => [d.info.id, d.connected, d.capturing, d.holder ?? null, d.info.waiting ?? null, d.info.problem ?? null, d.info.firmware ?? null, d.outputs?.map((o) => o.enabled) ?? [], d.heldInputs ?? null]));
 
 /**
  * While `on` and the window can be seen, looks for devices every two seconds (a virtual analyser or a plugged-in device can
