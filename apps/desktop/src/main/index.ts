@@ -78,6 +78,8 @@ let engineState: EngineState = { state: 'starting' };
 let restarts = 0;
 const crashes: number[] = [];
 let quitting = false;
+/** Whether the next engine removes the working files an earlier run left: only the app's first. */
+let clearLeftovers = false;
 /** Whether a firmware update is being written; quitting asks first. */
 let writingFirmware = false;
 /** The engine's orderly end under way, and whether it is over. */
@@ -173,6 +175,8 @@ function setEngineState(s: EngineState): void {
  */
 function startEngine(): void {
   let fatal: string | null = null;
+  const clear = clearLeftovers;
+  clearLeftovers = false;
   const child = utilityProcess.fork(join(__dirname, 'host.js'), [], {
     serviceName: 'Logica engine',
     stdio: 'pipe',
@@ -183,6 +187,7 @@ function startEngine(): void {
       LOGICA_DATA_DIR: dataDir(),
       LOGICA_MCP: settings.mcp && !smoke ? '1' : '0',
       LOGICA_CACHE_MB: String(settings.memoryMb),
+      LOGICA_CLEAR_LEFTOVERS: clear ? '1' : '0',
     },
   });
   engine = child;
@@ -754,7 +759,10 @@ void app.whenReady().then(() => {
   // what was kept and not listed, as when the computer shut down meanwhile
   listKept();
   // only the one app with this data folder may remove working files; a smoke run takes no lock
-  if (!smoke && app.hasSingleInstanceLock()) clearRingLeftovers(join(dataDir(), 'captures'));
+  if (!smoke && app.hasSingleInstanceLock()) {
+    clearRingLeftovers(join(dataDir(), 'captures'));
+    clearLeftovers = true;
+  }
   applyTheme();
   recordInstall();
   buildMenu();

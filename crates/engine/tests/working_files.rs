@@ -188,7 +188,7 @@ fn a_file_a_person_opened_or_saved_to_in_the_working_folder_stays() {
     drop(e);
     std::fs::copy(dir.0.join("copy.lacap"), dir.work("c1.lacap")).unwrap();
     let mut e = dir.engine();
-    assert_eq!(open(&mut e, &dir.work("c1.lacap")), "c1");
+    run(&mut e, "file.open", json!({ "path": dir.work("c1.lacap"), "id": "c1" }));
     close(&mut e, "c1");
     assert_eq!(dir.left(), ["c1.lacap"]);
 
@@ -214,7 +214,7 @@ fn an_id_that_leads_out_of_the_working_folder_removes_nothing_there() {
 }
 
 #[test]
-fn quitting_without_closing_leaves_the_working_file_until_its_number_comes_again() {
+fn a_capture_never_takes_the_number_of_a_file_that_is_there() {
     let dir = Folder::new("quit");
     let mut e = dir.engine();
     capture(&mut e, 100_000, json!({}));
@@ -225,6 +225,11 @@ fn quitting_without_closing_leaves_the_working_file_until_its_number_comes_again
     let mut e = dir.engine();
     assert_eq!(dir.left(), ["c1.lacap"], "starting removes nothing");
     let c = capture(&mut e, 1000, json!({}));
+    assert_eq!((c.as_str(), dir.left()), ("c2", vec!["c1.lacap".to_string(), "c2.lacap".to_string()]));
+    // nor does an import under an id of the client's
+    let import = json!({ "path": fixture("formats/vcd/features.vcd"), "id": "c1" });
+    let said = try_run(&mut e, "file.open", import).unwrap_err();
+    assert!(said.contains("Choose another id"), "{said}");
     close(&mut e, &c);
-    assert!(dir.left().is_empty());
+    assert_eq!(dir.left(), ["c1.lacap"]);
 }

@@ -12,6 +12,7 @@ pub mod gaps;
 pub mod group;
 pub mod guard;
 mod intake;
+pub mod leftovers;
 pub mod live;
 pub mod math;
 pub mod render;

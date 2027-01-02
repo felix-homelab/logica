@@ -183,6 +183,23 @@ impl LogicaEngine {
         AsyncTask::new(KeepCaptures { shared: self.shared.clone(), dir: self.work_dir.join("kept") })
     }
 
+    /// The last step: removes the working files of the captures still open, which nobody can
+    /// open once the process ends. Not those of captures that were to be kept and are not.
+    #[napi]
+    pub fn remove_working_files(&self) -> AsyncTask<RemoveWorkingFiles> {
+        AsyncTask::new(RemoveWorkingFiles(self.shared.clone()))
+    }
+
+    /// Removes the working files an earlier run left and nobody can open. Only the one app with
+    /// this data folder calls it, and before [`Self::start_mcp`]: a lock file in `dataDir` that
+    /// somebody answers for is another engine's, and then every file stays. Resolves to a JSON
+    /// array of what was done, as sentences for the log.
+    #[napi]
+    pub fn clear_leftovers(&self, data_dir: String) -> AsyncTask<ClearLeftovers> {
+        let other = lock::running(std::path::Path::new(&data_dir)).is_some();
+        AsyncTask::new(ClearLeftovers { shared: self.shared.clone(), other })
+    }
+
     /// The command API version, "major.minor".
     #[napi]
     pub fn api_version(&self) -> String {
@@ -246,6 +263,46 @@ impl Task for KeepCaptures {
             std::thread::sleep(Duration::from_millis(ms.min(10_000)));
         }
         serde_json::to_string(&self.shared.keep_captures(&self.dir)).map_err(failed)
+    }
+
+    fn resolve(&mut self, _: Env, output: String) -> napi::Result<String> {
+        Ok(output)
+    }
+}
+
+pub struct RemoveWorkingFiles(Arc<Shared>);
+
+impl Task for RemoveWorkingFiles {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> napi::Result<()> {
+        self.0.remove_working_files();
+        Ok(())
+    }
+
+    fn resolve(&mut self, _: Env, (): ()) -> napi::Result<()> {
+        Ok(())
+    }
+}
+
+pub struct ClearLeftovers {
+    shared: Arc<Shared>,
+    /// Whether another engine runs.
+    other: bool,
+}
+
+impl Task for ClearLeftovers {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> napi::Result<String> {
+        let said = if self.other {
+            vec!["Working files of an earlier run stay, as another Logica engine is running.".to_string()]
+        } else {
+            self.shared.clear_leftovers()
+        };
+        serde_json::to_string(&said).map_err(failed)
     }
 
     fn resolve(&mut self, _: Env, output: String) -> napi::Result<String> {

@@ -305,6 +305,10 @@ pub struct Engine {
     pub(crate) rings: BTreeSet<String>,
     /// The captures whose working file this engine made and removes when they close.
     pub(crate) working: BTreeSet<String>,
+    /// The captures whose working files an earlier run left in the folder.
+    pub(crate) leftovers: BTreeSet<String>,
+    /// Captures that were to be kept as it quits and could not be.
+    pub(crate) unkept: BTreeSet<String>,
 }
 
 /// What begins the technical part of why a capture failed, which comes last, for reports.
@@ -369,7 +373,7 @@ impl Engine {
         if let Some(dir) = &cfg.data_dir {
             crate::cmd::files::clear_unfinished(&dir.join("kept"));
         }
-        Engine {
+        let mut e = Engine {
             cfg,
             registry: logica_protocols::registry(),
             custom: Vec::new(),
@@ -396,7 +400,15 @@ impl Engine {
             quit_ended: Vec::new(),
             rings: BTreeSet::new(),
             working: BTreeSet::new(),
+            leftovers: BTreeSet::new(),
+            unkept: BTreeSet::new(),
+        };
+        // a new capture would empty the file of one with its number
+        for id in e.cfg.data_dir.as_deref().map(crate::leftovers::ids).unwrap_or_default() {
+            e.reserve_id(&id);
+            e.leftovers.insert(id);
         }
+        e
     }
 
     /// Adds a driver to the ones the configuration chose (a host with a device of its own, and

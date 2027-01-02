@@ -374,3 +374,167 @@ fn an_unfinished_copy_is_cleared_at_the_next_start_and_nothing_else() {
     left.sort();
     assert_eq!(left, ["Capture 2.lacap", "notes.partial"]);
 }
+
+/// The names in `dir`.
+fn names(dir: &Path) -> Vec<String> {
+    let mut all: Vec<_> =
+        std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    all.sort();
+    all
+}
+
+fn stop(e: &mut Engine, name: &str) {
+    try_run(e, "capture.stop", json!({ "device": format!("made/{name}") })).unwrap();
+}
+
+/// What is done about each leftover, as the app does it.
+fn clear(e: &mut Engine) -> Vec<Result<(), String>> {
+    e.leftovers().into_iter().map(|l| l.check().and_then(|w| e.remove_leftover(&w))).collect()
+}
+
+#[test]
+fn quitting_removes_the_working_files_of_what_is_not_kept() {
+    let dir = Folder::new("removes");
+    let keep = dir.0.join("kept");
+    let (mut e, _) = engine(&dir.0, vec!["a", "b"]);
+    // one over and never saved, one over and saved, one that runs
+    capture(&mut e, "a", json!({}));
+    stop(&mut e, "a");
+    capture(&mut e, "a", json!({ "keep": { "seconds": 10.0 } }));
+    stop(&mut e, "a");
+    let saved = dir.0.join("mine.lacap");
+    try_run(&mut e, "file.save", json!({ "capture": "c2", "path": saved })).unwrap();
+    std::fs::write(dir.0.join("c2.lacap.1"), b"a segment").unwrap();
+    capture(&mut e, "b", json!({}));
+    std::fs::write(dir.0.join("c9.lacap"), b"someone else's").unwrap();
+
+    let ended = end(&mut e, &keep);
+    assert_eq!(ended.kept.len(), 1, "{ended:?}");
+    assert_eq!(names(&dir.0), ["c1.lacap", "c2.lacap", "c2.lacap.1", "c9.lacap", "kept", "mine.lacap"]);
+    e.remove_working_files();
+
+    assert_eq!(names(&dir.0), ["c9.lacap", "kept", "mine.lacap"]);
+    for file in [&ended.kept[0], &saved] {
+        assert!(reopened(file)["sampleCount"].as_u64().unwrap() > 0, "{}", file.display());
+    }
+}
+
+#[test]
+fn a_capture_that_was_not_kept_or_still_runs_keeps_its_working_file() {
+    let dir = Folder::new("unkept");
+    let keep = dir.0.join("kept");
+    std::fs::write(&keep, b"in the way").unwrap();
+    let (mut e, _) = engine(&dir.0, vec!["a", "hang"]);
+    capture(&mut e, "a", json!({}));
+    stop(&mut e, "a");
+    capture(&mut e, "a", json!({}));
+    configure(&mut e, "hang");
+    try_run(&mut e, "capture.start", json!({ "device": "made/hang", "wait": false })).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+
+    let closed = e.shut_down(LIMIT, &[]);
+    assert_eq!(closed.to_keep, 1, "{closed:?}");
+    let kept = e.keep_captures(&keep);
+    assert_eq!(kept.problems.len(), 1, "{kept:?}");
+    e.remove_working_files();
+
+    assert_eq!(names(&dir.0), ["c2.lacap", "c3.lacap", "kept"]);
+}
+
+#[test]
+fn captures_still_to_be_kept_keep_their_working_files() {
+    let dir = Folder::new("order");
+    let (mut e, _) = engine(&dir.0, vec!["a"]);
+    capture(&mut e, "a", json!({}));
+    assert_eq!(e.shut_down(LIMIT, &[]).to_keep, 1);
+    e.remove_working_files();
+    assert_eq!(e.keep_captures(&dir.0.join("kept")).kept.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_capture_saved_but_not_moved_survives_the_next_starts_and_can_be_opened() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new("unmoved");
+    let keep = dir.0.join("kept");
+    std::fs::create_dir_all(&keep).unwrap();
+    let (mut e, _) = engine(&dir.0, vec!["a"]);
+    capture(&mut e, "a", json!({}));
+    std::fs::set_permissions(&keep, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let ended = end(&mut e, &keep);
+    std::fs::set_permissions(&keep, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if ended.problems.is_empty() {
+        return; // run as root, which no permission stops
+    }
+    e.remove_working_files();
+    drop(e);
+
+    let (mut e, _) = engine(&dir.0, vec!["a"]);
+    let said = clear(&mut e);
+    assert!(said[0].as_ref().unwrap_err().contains("a capture is saved in it"), "{said:?}");
+    capture(&mut e, "a", json!({}));
+    assert_eq!(names(&dir.0), ["c1.lacap", "c2.lacap", "kept"], "the next capture has a number of its own");
+    assert!(reopened(&dir.0.join("c1.lacap"))["sampleCount"].as_u64().unwrap() >= 100);
+}
+
+#[test]
+fn leftovers_of_a_crash_go_and_whatever_may_be_someones_stays() {
+    let dir = Folder::new("leftovers");
+    let before = {
+        let (mut e, _) = engine(&dir.0, vec!["a"]);
+        capture(&mut e, "a", json!({}));
+        stop(&mut e, "a");
+        try_run(&mut e, "file.save", json!({ "capture": "c1", "path": dir.0.join("saved.lacap") })).unwrap();
+        // what a crash leaves: the file as it is while the capture is open
+        std::fs::read(dir.0.join("c1.lacap")).unwrap()
+    };
+    let put = |name: &str, data: &[u8]| std::fs::write(dir.0.join(name), data).unwrap();
+    let saved = std::fs::read(dir.0.join("saved.lacap")).unwrap();
+    std::fs::remove_file(dir.0.join("saved.lacap")).unwrap();
+    put("c1.lacap", &[&before[..], &[7; 3000]].concat());
+    put("c2.lacap", &saved);
+    // a later save that was cut off: the one before it still opens
+    put("c3.lacap", &[&saved[..], &[7; 3000]].concat());
+    put("c4.lacap", b"not a capture at all, but a file of this name");
+    put("c5.lacap", &before);
+    put("c6.lacap.1", &before);
+    put("mine.lacap", &before);
+    std::fs::create_dir(dir.0.join("c7.lacap")).unwrap();
+
+    let (mut e, _) = engine(&dir.0, vec!["a"]);
+    let mut found = e.leftovers();
+    assert_eq!(
+        found.iter().map(|l| l.name()).collect::<Vec<_>>(),
+        ["c1.lacap", "c2.lacap", "c3.lacap", "c4.lacap", "c5.lacap", "c7.lacap"]
+    );
+    // written to between the look and the removal
+    let fifth = found.remove(4).check().unwrap();
+    put("c5.lacap", &saved);
+    assert!(e.remove_leftover(&fifth).unwrap_err().contains("changed a moment ago"));
+
+    let said = clear(&mut e);
+
+    assert_eq!(
+        names(&dir.0),
+        ["c2.lacap", "c3.lacap", "c4.lacap", "c5.lacap", "c6.lacap.1", "c7.lacap", "mine.lacap"]
+    );
+    assert_eq!(said.iter().filter(|r| r.is_ok()).count(), 1, "{said:?}");
+    let why: Vec<_> = said.into_iter().filter_map(Result::err).collect();
+    assert!(why[2].contains("not certain"), "{why:?}");
+    assert!(why[4].contains("not a file"), "{why:?}");
+    // and the next capture comes after all of them
+    capture(&mut e, "a", json!({}));
+    assert!(dir.0.join("c8.lacap").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_among_the_leftovers_stays() {
+    let dir = Folder::new("linked");
+    let elsewhere = Folder::new("elsewhere");
+    std::fs::write(elsewhere.0.join("x.lacap"), b"LACAP").unwrap();
+    std::os::unix::fs::symlink(elsewhere.0.join("x.lacap"), dir.0.join("c1.lacap")).unwrap();
+    let (mut e, _) = engine(&dir.0, vec![]);
+    assert!(clear(&mut e)[0].is_err());
+    assert!(dir.0.join("c1.lacap").is_symlink() && elsewhere.0.join("x.lacap").exists());
+}

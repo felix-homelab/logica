@@ -31,6 +31,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- Quitting Logica removes the working files of the captures still open, after those to be kept are
+  saved, and the next start removes what a crash left. Before, they could take gigabytes until a
+  later capture got the same number. A file with a saved capture in it stays, and a new capture no
+  longer overwrites it. (#543)
 - Closing a capture frees the disk space of its working file at once. Before, the file stayed until a
   later start of Logica, which for a long capture could be many gigabytes. A file you saved or
   opened is never removed. (#534)
