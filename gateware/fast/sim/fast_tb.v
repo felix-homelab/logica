@@ -280,6 +280,10 @@ module fast_tb;
         end
     endtask
 
+    // The noise is on the inputs, so the design must sample them. PATTERN is 1 when nothing sets it,
+    // and the run would then fail as if the design garbled the noise.
+    initial if (NOISE != 0 && PATTERN != 0) fail("NOISE = 1 needs PATTERN = 0, or the design samples its test pattern");
+
     // ---- CRC-32 byte by byte, lowest byte of a word first ----
     reg [31:0] crc;
     task crc_byte(input [7:0] value);
