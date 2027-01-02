@@ -63,6 +63,7 @@ interface State {
   lost: Lost | null;
   settings: Settings | null;
   mcp: McpStatus;
+  awake: boolean;
   startedByAgent: boolean;
   notices: Notice[];
   /** What long commands are doing right now ("Opening mystery_D.demo…"), oldest first. */
@@ -117,6 +118,7 @@ export const useStore = create<State>(() => ({
   lost: null,
   settings: null,
   mcp: { port: null, error: null },
+  awake: false,
   startedByAgent: false,
   notices: [],
   busy: [],
@@ -494,6 +496,7 @@ export function connect(): () => void {
       applyTheme(settings.theme);
     }),
     bridge().onMcp((mcp) => set({ mcp })),
+    bridge().onAwake((awake) => set({ awake })),
     bridge().onReleases((releases) => set({ releases })),
     bridge().onStartedByAgent(() => set({ startedByAgent: true })),
     bridge().onUpdate((u) => notify('ok', `Logica ${u.version} is ready; it is installed when you quit.`)),

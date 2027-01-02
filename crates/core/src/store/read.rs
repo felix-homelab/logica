@@ -30,7 +30,7 @@ pub(crate) struct ChunkView<'a> {
 }
 
 impl ChunkView<'_> {
-    fn offsets(&self) -> Option<&[u32]> {
+    pub(super) fn offsets(&self) -> Option<&[u32]> {
         match &self.data {
             ViewData::Shared(p) => match &**p {
                 Payload::Offsets(o) => Some(o),
@@ -41,7 +41,7 @@ impl ChunkView<'_> {
         }
     }
 
-    fn words(&self) -> Option<&[u64]> {
+    pub(super) fn words(&self) -> Option<&[u64]> {
         match &self.data {
             ViewData::Shared(p) => match &**p {
                 Payload::Bits(w) => Some(w),
@@ -100,7 +100,7 @@ fn round_down(v: u64, shift: u32) -> u64 {
 }
 
 impl CaptureStore {
-    fn check_sample(&self, s: Sample) -> StoreResult<()> {
+    pub(super) fn check_sample(&self, s: Sample) -> StoreResult<()> {
         if s < self.first_sample() {
             Err(StoreError::Dropped { sample: s, first: self.first_sample() })
         } else if s < self.sample_count() {

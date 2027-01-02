@@ -25,7 +25,8 @@ the agent that started it.
   endpoint, found through the lock file. If the app is not running and a display is available, it
   starts the app minimised first, marked "started by an agent" (ADR 0007); it finds the app once
   that has been started for the first time. With `--headless`, or
-  without a display (CI), it runs a windowless engine instead.
+  without a display (CI), it runs a windowless engine instead. The app keeps the computer awake
+  while a capture is under way; the windowless engine does not.
 - **Streamable HTTP**: the engine serves `http://127.0.0.1:<port>/mcp` while the app runs.
   Several agents can attach at once; all share the session with the window.
 - **WSL with the app on Windows:** `claude mcp add logica -- /mnt/c/…/logica.exe mcp` (stdio

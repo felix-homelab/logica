@@ -52,6 +52,7 @@ enum Msg {
     Begin { channels: Vec<ChannelInfo>, initial: Vec<Level>, rate: f64 },
     Edges { slot: usize, edges: Vec<Sample> },
     Advance(Sample),
+    Gap { at: Sample, samples: u64 },
     Note(Note),
     Done(Result<RunOutcome, String>),
 }
@@ -134,6 +135,10 @@ impl BlockSink for Tagged {
 
     fn note(&mut self, note: Note) {
         let _ = self.send(Msg::Note(note));
+    }
+
+    fn gap(&mut self, at: Sample, samples: u64) {
+        let _ = self.send(Msg::Gap { at, samples });
     }
 }
 
@@ -261,6 +266,9 @@ struct Part {
     slot_base: usize,
     /// Edges not yet in the capture, per slot, on its own clock.
     pending: Vec<VecDeque<Sample>>,
+    /// What it lost and the capture has not been told yet, as the first sample and the one after
+    /// the last, on its own clock.
+    gaps: VecDeque<(Sample, Sample)>,
     known: Sample,
     done: Option<Result<RunOutcome, String>>,
     sync_slot: Option<usize>,
@@ -349,6 +357,7 @@ impl Merger<'_> {
                 self.parts[k].known = self.parts[k].known.max(end);
                 self.step();
             }
+            Msg::Gap { at, samples } => self.parts[k].gaps.push_back((at, at.saturating_add(samples))),
             Msg::Note(n) => {
                 let label = &self.parts[k].label;
                 self.sink.note(Note { level: n.level, message: format!("{label}: {}", n.message) });
@@ -561,6 +570,27 @@ impl Merger<'_> {
         }
     }
 
+    /// Tells the capture every gap that begins before `end` (capture clock), in order whichever device
+    /// it is of: the channels of the others have their samples there.
+    fn say_gaps(&mut self, end: Sample) {
+        let mut gaps = Vec::new();
+        for p in &mut self.parts {
+            while let Some(&(from, to)) = p.gaps.front()
+                && p.line.at(from) < end as f64
+            {
+                p.gaps.pop_front();
+                // as for edges, what the capture already reached is final
+                let place = |x: Sample| num::round(p.line.at(x).max(0.0)).max(self.emitted);
+                gaps.push((place(from), place(to)));
+            }
+        }
+        gaps.sort_unstable();
+        // one from before the capture's first sample is not of the capture
+        for (from, to) in gaps.into_iter().filter(|(from, to)| to > from) {
+            self.sink.gap(from, to - from);
+        }
+    }
+
     /// Hands every edge before `end` (capture clock) to the capture and advances it there.
     fn emit(&mut self, end: f64) {
         if !self.begun || self.sink_gone || !end.is_finite() {
@@ -570,6 +600,7 @@ impl Merger<'_> {
         if end <= self.emitted {
             return;
         }
+        self.say_gaps(end);
         for p in &mut self.parts {
             for (s, q) in p.pending.iter_mut().enumerate() {
                 let slot = p.slot_base + s;
@@ -662,6 +693,7 @@ pub fn run(members: Vec<Member>, sink: &mut dyn BlockSink, stop: &StopSignal) ->
             begun: None,
             slot_base: 0,
             pending: Vec::new(),
+            gaps: VecDeque::new(),
             known: 0,
             done: None,
             sync_slot: None,
@@ -750,6 +782,7 @@ mod tests {
         pulse_s: f64,
         samples: Sample,
         fail_after: Option<Sample>,
+        gaps: Vec<(Sample, u64)>,
     }
 
     fn fake(name: &str, start_s: f64, ppm: f64) -> Fake {
@@ -786,6 +819,7 @@ mod tests {
             pulse_s: 1001.5,
             samples: 2_000_000,
             fail_after: None,
+            gaps: Vec::new(),
         }
     }
 
@@ -851,6 +885,9 @@ mod tests {
                 if self.fail_after.is_some_and(|f| next > f) {
                     return Err(DeviceError::new("the cable came loose"));
                 }
+                for &(at, samples) in self.gaps.iter().filter(|gap| (end..next).contains(&gap.0)) {
+                    sink.gap(at, samples);
+                }
                 for (slot, e) in all.iter().enumerate() {
                     let part: Vec<Sample> = e.iter().copied().filter(|&x| x >= end && x < next).collect();
                     sink.block(Block::Transitions { slot, edges: &part })?;
@@ -870,6 +907,7 @@ mod tests {
         edges: Vec<Vec<Sample>>,
         end: Sample,
         notes: Vec<String>,
+        gaps: Vec<(Sample, u64)>,
     }
 
     impl BlockSink for Rec {
@@ -898,6 +936,12 @@ mod tests {
         }
         fn note(&mut self, note: Note) {
             self.notes.push(note.message);
+        }
+        fn gap(&mut self, at: Sample, samples: u64) {
+            assert!(!self.edges.is_empty(), "the capture begins first");
+            assert!(at >= self.end, "said before the capture moves past it");
+            assert!(self.gaps.last().is_none_or(|last| last.0 <= at), "gaps in order");
+            self.gaps.push((at, samples));
         }
     }
 
@@ -1031,6 +1075,31 @@ mod tests {
         let own = num::round((1001.5 - 1000.0154) * 1e6 * 1.0003) as i64;
         assert!((rec.edges[3][0] as i64 - own).abs() <= 1);
         assert!(rec.notes.iter().all(|n| !n.contains("lined up")), "{:?}", rec.notes);
+    }
+
+    #[test]
+    fn gaps_of_every_device_come_in_order() {
+        let (mut a, mut b) = (fake("A", 1000.0, 0.0), fake("B", 1000.0, 0.0));
+        a.gaps = vec![(5_000, 10), (900_000, 5)];
+        b.gaps = vec![(0, 3), (5_005, 100), (7_000, 1)];
+        let mut rec = Rec::default();
+        run(members(vec![a, b], false), &mut rec, &StopSignal::new()).1.unwrap();
+        assert_eq!(rec.gaps, [(0, 3), (5_000, 10), (5_005, 100), (7_000, 1), (900_000, 5)]);
+    }
+
+    #[test]
+    fn a_gap_is_put_on_the_captures_clock() {
+        // B started 3.1 ms before A, and its clock runs 300 ppm fast
+        let (a, mut b) = (fake("A", 1000.0154, 0.0), fake("B", 1000.0123, 300.0));
+        // before the capture's first sample, across it, and 1.5 s in
+        b.gaps = vec![(1_000, 50), (3_000, 300), (1_500_000, 10_000)];
+        let (start, length) = (1_500_000.0 / 1.0003 - 3_100.0, 10_000.0 / 1.0003);
+        let mut rec = Rec::default();
+        run(members(vec![a, b], true), &mut rec, &StopSignal::new()).1.unwrap();
+        let [(0, first), (at, samples)] = rec.gaps[..] else { panic!("{:?}", rec.gaps) };
+        assert!(first.abs_diff(199) <= 3, "{first}");
+        assert!((at as f64 - start).abs() <= 3.0, "{at}, not {start}");
+        assert!((samples as f64 - length).abs() <= 2.0, "{samples}, not {length}");
     }
 
     #[test]
