@@ -220,7 +220,7 @@ pub struct Running {
     pub title: String,
     pub source: Source,
     pub stop: StopSignal,
-    pub handle: JoinHandle<RunResult>,
+    pub handle: JoinHandle<HandedBack>,
     pub(crate) intake: crate::intake::Handle,
     /// Samples asked for, for the progress fraction.
     pub samples: Sample,
@@ -244,6 +244,9 @@ pub struct Running {
 
 /// The devices back, by id, and how the capture went.
 pub type RunResult = (Vec<(String, Box<dyn Device>)>, Result<RunOutcome, String>);
+/// What a capture's thread ends with: the devices it has set aside for the engine to take back,
+/// by id, and how the capture went.
+pub type HandedBack = (Vec<String>, Result<RunOutcome, String>);
 
 /// How many history entries the engine keeps; older ones can no longer be undone.
 pub const HISTORY_LIMIT: usize = 10_000;
@@ -1147,11 +1150,13 @@ impl Engine {
         self.ring(&r, true);
         let rest = Rest { capture: r.capture.clone(), slice: r.slice };
         // a panic took the devices with it: their handles never come back
-        let (devices, result) = r.handle.join().unwrap_or_else(|_| {
+        let (back, result) = r.handle.join().unwrap_or_else(|_| {
             let outputs = r.devices.iter().filter_map(|id| self.devices.get(id));
             let outputs = outputs.map(|d| d.outputs.len()).sum();
             (Vec::new(), Err(driver_lost(outputs)))
         });
+        let devices: Vec<(String, Box<dyn Device>)> =
+            back.into_iter().filter_map(|id| self.ending.take(&id).map(|d| (id, d))).collect();
         for id in &r.devices {
             if !devices.iter().any(|(d, _)| d == id)
                 && let Some(d) = self.devices.remove(id)

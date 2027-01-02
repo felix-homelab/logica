@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use logica_core::capture::CaptureState;
@@ -23,6 +24,32 @@ pub struct Ending(Arc<State>);
 struct State {
     began: AtomicBool,
     stops: Mutex<Vec<StopSignal>>,
+    /// Devices the engine has set aside, by id, where they can be reached without its lock.
+    aside: Mutex<Vec<(String, Aside)>>,
+}
+
+enum Aside {
+    Here(Box<dyn Device>),
+    /// Its outputs are being switched off, or are off.
+    Off(JoinHandle<Box<dyn Device>>),
+}
+
+/// Switches off every output that may be on, on a thread of its own.
+fn switch_off(mut device: Box<dyn Device>) -> JoinHandle<Box<dyn Device>> {
+    std::thread::spawn(move || {
+        for index in 0..device.capabilities().outputs {
+            if device.output_state(index).is_none_or(|o| o.enabled) {
+                // one that cannot be confirmed off is reported when the device is closed
+                let _ = device.set_output(Output {
+                    index,
+                    enabled: false,
+                    frequency_hz: 1_000.0,
+                    duty_percent: 50.0,
+                });
+            }
+        }
+        device
+    })
 }
 
 impl Ending {
@@ -30,11 +57,48 @@ impl Ending {
         self.0.stops.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Asks every capture to stop; from now on no capture starts and no device is connected.
+    fn aside(&self) -> MutexGuard<'_, Vec<(String, Aside)>> {
+        self.0.aside.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Asks every capture to stop and switches off the outputs of the devices set aside; from now
+    /// on no capture starts and no device is connected. It does not wait for either.
     pub fn begin(&self) {
-        let stops = self.stops();
-        self.0.began.store(true, Ordering::Release);
-        stops.iter().for_each(StopSignal::stop);
+        {
+            let stops = self.stops();
+            self.0.began.store(true, Ordering::Release);
+            stops.iter().for_each(StopSignal::stop);
+        }
+        let mut aside = self.aside();
+        *aside = std::mem::take(&mut *aside)
+            .into_iter()
+            .map(|(id, a)| match a {
+                Aside::Here(device) => (id, Aside::Off(switch_off(device))),
+                off => (id, off),
+            })
+            .collect();
+    }
+
+    /// Keeps `device` until [`Self::take`]; once the program quits, its outputs go off at once.
+    pub(crate) fn set_aside(&self, id: &str, device: Box<dyn Device>) {
+        let mut aside = self.aside();
+        // read under the lock, so that `begin` either sees the device or is seen here
+        let a = if self.began() { Aside::Off(switch_off(device)) } else { Aside::Here(device) };
+        aside.push((id.into(), a));
+    }
+
+    /// The device set aside under `id`, after its outputs went off if they were to. None if there
+    /// is none, or its driver panicked.
+    pub(crate) fn take(&self, id: &str) -> Option<Box<dyn Device>> {
+        let found = {
+            let mut aside = self.aside();
+            let k = aside.iter().position(|(d, _)| d == id)?;
+            aside.remove(k).1
+        };
+        match found {
+            Aside::Here(device) => Some(device),
+            Aside::Off(off) => off.join().ok(),
+        }
     }
 
     pub fn began(&self) -> bool {
@@ -93,6 +157,37 @@ impl Engine {
     /// The handle that says the program is quitting.
     pub fn ending(&self) -> Ending {
         self.ending.clone()
+    }
+
+    /// Sets aside the open devices with an output on, before a command that can hold the engine
+    /// long, as a save does. Their outputs can then go off without waiting for it.
+    pub fn set_outputs_aside(&mut self) -> Vec<String> {
+        // what has ended is collected first: a device is back before it is set aside
+        self.poll();
+        let mut ids = Vec::new();
+        for (id, d) in &mut self.devices {
+            if d.outputs.iter().any(|o| o.enabled)
+                && let Some(device) = d.device.take()
+            {
+                self.ending.set_aside(id, device);
+                ids.push(id.clone());
+            }
+        }
+        ids
+    }
+
+    /// Takes back what [`Self::set_outputs_aside`] set aside.
+    pub fn take_back(&mut self, ids: Vec<String>) {
+        for id in ids {
+            if let Some(device) = self.ending.take(&id)
+                && let Some(d) = self.devices.get_mut(&id)
+            {
+                d.device = Some(device);
+                if self.ending.began() {
+                    crate::cmd::devices::read_outputs(d);
+                }
+            }
+        }
     }
 
     /// Stops the captures, switches outputs off and closes the devices, within `limit`.

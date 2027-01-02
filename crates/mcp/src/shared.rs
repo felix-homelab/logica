@@ -132,17 +132,29 @@ impl Shared {
             ));
         }
         let invocation = Invocation { command: command.into(), input };
-        if !matches!(command, "file.save" | "analog.export") {
-            return self.engine().execute(actor, &invocation);
-        }
+        // Commands that leave the devices alone can take long; while one does, the outputs that
+        // are on are within reach of a quit, which does not wait for the engine to switch them off.
+        let uses_devices = ["device.", "output.", "capture.", "lease.", "firmware.", "session.", "history."]
+            .iter()
+            .any(|p| command.starts_with(p));
+        let writes = matches!(command, "file.save" | "analog.export");
         // counted before the wait for the engine, so that closing down knows of it
-        self.writing.fetch_add(1, Ordering::SeqCst);
+        if writes {
+            self.writing.fetch_add(1, Ordering::SeqCst);
+        }
         let result = {
             let mut engine = self.engine();
-            std::thread::sleep(Duration::from_millis(self.slow_writes.load(Ordering::SeqCst)));
-            engine.execute(actor, &invocation)
+            let aside = if uses_devices { Vec::new() } else { engine.set_outputs_aside() };
+            if writes {
+                std::thread::sleep(Duration::from_millis(self.slow_writes.load(Ordering::SeqCst)));
+            }
+            let result = engine.execute(actor, &invocation);
+            engine.take_back(aside);
+            result
         };
-        self.writing.fetch_sub(1, Ordering::SeqCst);
+        if writes {
+            self.writing.fetch_sub(1, Ordering::SeqCst);
+        }
         result
     }
 
@@ -163,7 +175,144 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use logica_core::Level;
+    use logica_core::capture::ChannelInfo;
+    use logica_device::{
+        Block, BlockSink, Capabilities, CaptureConfig, Device, DeviceError, DeviceInfo, Output, RunOutcome,
+        StopSignal, VirtualDriver,
+    };
     use logica_engine::EngineConfig;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    /// A device with one output. Its capture runs until stopped, or waits for a trigger that
+    /// never comes, and like the DLA's it takes no output change meanwhile.
+    struct Driver {
+        on: Arc<std::sync::atomic::AtomicBool>,
+        trigger_waits: bool,
+    }
+
+    struct Made(Box<dyn Device>, Capabilities, Output, Arc<std::sync::atomic::AtomicBool>, bool);
+
+    impl Device for Made {
+        fn gone(&mut self) -> bool {
+            false
+        }
+        fn info(&self) -> &DeviceInfo {
+            self.0.info()
+        }
+        fn capabilities(&self) -> &Capabilities {
+            &self.1
+        }
+        fn configure(&mut self, _: &CaptureConfig) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn run(&mut self, sink: &mut dyn BlockSink, stop: &StopSignal) -> Result<RunOutcome, DeviceError> {
+            let channel = ChannelInfo {
+                index: 0,
+                name: "CH0".into(),
+                colour: None,
+                enabled: true,
+                threshold_volts: None,
+            };
+            sink.begin(&[channel], &[Level::Low], 1e6)?;
+            let mut end = 0;
+            while !stop.is_stopped() {
+                if !self.4 {
+                    end += 100;
+                    sink.block(Block::Advance { end })?;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(RunOutcome { samples: end, stopped: true })
+        }
+        fn set_output(&mut self, output: Output) -> Result<(), DeviceError> {
+            self.2 = output;
+            self.3.store(output.enabled, Ordering::SeqCst);
+            Ok(())
+        }
+        fn output_state(&self, _: u32) -> Option<Output> {
+            Some(self.2)
+        }
+        fn close(&mut self) {}
+    }
+
+    impl VirtualDriver for Driver {
+        fn id(&self) -> &str {
+            "made"
+        }
+        fn name(&self) -> &str {
+            "Made-up device"
+        }
+        fn enumerate(&self) -> Vec<DeviceInfo> {
+            let mut info = logica_synthetic::SyntheticDriver.enumerate().remove(0);
+            info.id = "made/a".into();
+            info.driver = "made".into();
+            vec![info]
+        }
+        fn open(&self, _: &str) -> Result<Box<dyn Device>, DeviceError> {
+            let inner = logica_synthetic::SyntheticDriver.open("synthetic/mix")?;
+            let capabilities = Capabilities { outputs: 1, ..inner.capabilities().clone() };
+            let output = Output { index: 0, enabled: false, frequency_hz: 1e3, duty_percent: 50.0 };
+            Ok(Box::new(Made(inner, capabilities, output, self.on.clone(), self.trigger_waits)))
+        }
+    }
+
+    /// A save that takes five seconds holds the engine; quitting switches the output off at once.
+    fn output_goes_off_during_a_save(capture: Option<bool>) {
+        let on = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut engine = Engine::new(EngineConfig::default());
+        let trigger_waits = capture == Some(true);
+        engine.add_driver(Box::new(Driver { on: on.clone(), trigger_waits }));
+        let shared = Shared::new(engine, true);
+        let run = |command: &str, input| shared.run(&Actor::User, command, input).unwrap();
+        run("device.list", json!({}));
+        run("device.connect", json!({ "device": "made/a" }));
+        let output = json!({ "index": 0, "enabled": true, "frequencyHz": 1e3, "dutyPercent": 50.0 });
+        run("output.set", json!({ "device": "made/a", "output": output }));
+        if capture.is_some() {
+            let config = json!({ "channels": [0], "sampleRateHz": 1e6, "samples": 1_000_000_000u64, "mode": "stream" });
+            run("device.configure", json!({ "device": "made/a", "config": config }));
+            run("capture.start", json!({ "device": "made/a", "wait": false }));
+        }
+        shared.slow_writes(Duration::from_secs(5));
+        let saving = {
+            let shared = shared.clone();
+            let input = json!({ "capture": "c9", "path": "x.lacap" });
+            std::thread::spawn(move || shared.run(&Actor::User, "file.save", input).is_err())
+        };
+        while !shared.is_writing_files() {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(on.load(Ordering::SeqCst), "it is on while the save runs");
+
+        let began = Instant::now();
+        shared.begin_ending();
+        while on.load(Ordering::SeqCst) {
+            assert!(began.elapsed() < Duration::from_secs(1), "the output waited for the save");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!saving.is_finished(), "the save still held the engine");
+        assert!(saving.join().unwrap());
+        let ended = shared.shut_down(Duration::from_secs(2), &[]);
+        assert!(ended.problems.is_empty(), "{:?}", ended.problems);
+    }
+
+    #[test]
+    fn an_idle_output_goes_off_while_a_save_holds_the_engine() {
+        output_goes_off_during_a_save(None);
+    }
+
+    #[test]
+    fn an_output_goes_off_in_a_capture_while_a_save_holds_the_engine() {
+        output_goes_off_during_a_save(Some(false));
+    }
+
+    #[test]
+    fn an_output_goes_off_while_a_capture_waits_for_its_trigger_and_a_save_holds_the_engine() {
+        output_goes_off_during_a_save(Some(true));
+    }
 
     #[test]
     fn closing_down_knows_of_a_file_being_written_and_waits_for_it() {

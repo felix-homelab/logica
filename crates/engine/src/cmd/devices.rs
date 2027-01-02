@@ -639,13 +639,17 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         },
     };
     let (mut sink, feed) = crate::live::relay();
+    // the thread sets its devices aside when done, so that quitting reaches their outputs even
+    // while a command holds the engine and has yet to collect them
+    let ending = e.ending.clone();
     let handle = if devs.len() == 1 {
         let (d, mut dev) = devs.remove(0);
         std::thread::spawn(move || {
             let r = dev.run(&mut sink, &stop2).map_err(|x| x.0);
+            ending.set_aside(&d, dev);
             // dropping the sink tells the engine the device is done
             drop(sink);
-            (vec![(d, dev)], r)
+            (vec![d], r)
         })
     } else {
         let models: Vec<String> = devs.iter().map(|(_, d)| d.info().model.clone()).collect();
@@ -660,9 +664,16 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
             })
             .collect();
         std::thread::spawn(move || {
-            let r = crate::group::run(members, &mut sink, &stop2);
+            let (devices, r) = crate::group::run(members, &mut sink, &stop2);
+            let ids = devices
+                .into_iter()
+                .map(|(d, dev)| {
+                    ending.set_aside(&d, dev);
+                    d
+                })
+                .collect();
             drop(sink);
-            r
+            (ids, r)
         })
     };
     let guard = crate::intake::Guard {

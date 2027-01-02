@@ -72,8 +72,10 @@ the capture is being saved, and closing it quits without it. If a capture cannot
 says so before it ends.
 
 A save or an export that is under way when the app quits is waited for in the same way, with the
-same window, before the devices are closed and their outputs switched off; the captures stop
-sending at once.
+same window, before the devices are closed. Their outputs do not wait for it: the captures stop
+at once, and the outputs that are on go off within a moment, as the engine keeps those devices
+where they can be reached without its lock, during any command that can take long and from the
+end of a capture until the engine takes the device back.
 
 What a ring capture of an earlier run left in the folder of working captures (`c1.lacap.1` and on,
 with its `c1.lacap`) is removed when the app starts. Only the one app that holds the data folder
