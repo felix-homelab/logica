@@ -163,11 +163,14 @@ fn behaviours_are_switched_by_name_and_none_is_on_before() {
     assert_eq!(firmware.set_behaviours(behaviours_named(&["usual"]).unwrap()), Ok(0));
     assert_eq!(behaviour_names(0), "as usual");
     // the firmware refuses one it does not have, in words
-    let refused = firmware.set_behaviours(0x80).unwrap_err().to_string();
+    let refused = firmware.set_behaviours(0xC0).unwrap_err().to_string();
     assert!(refused.contains("0xDD") && refused.contains("does not exist"), "{refused}");
     for wrong in [&["fast"][..], &["usual", "no-search"]] {
         assert!(behaviours_named(wrong).unwrap_err().contains("spaced-ready"), "{wrong:?}");
     }
+    let both = behaviours_named(&["announces-4", "quick-relay", "announces-5"]);
+    assert!(both.unwrap_err().contains("exclude each other"));
+    assert_eq!(behaviours_named(&["announces-5", "quick-relay"]), Ok(0xA0));
 }
 
 #[test]

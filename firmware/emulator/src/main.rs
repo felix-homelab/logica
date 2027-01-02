@@ -12,7 +12,7 @@ mod cpu;
 
 use std::process::ExitCode;
 
-use chip::{BURST_PACKETS, CYCLES_PER_US, Chip, IMAGE, MovesFirst, Seen, Setup, Silent};
+use chip::{CYCLES_PER_US, Chip, IMAGE, MovesFirst, Seen, Setup, Silent};
 use cpu::Cpu;
 
 /// Frames at 400 MB/s, as fast as the link from the FPGA gives them, and at 256 MB/s.
@@ -37,6 +37,9 @@ const OFF_AFTER_MS: std::ops::RangeInclusive<u64> = 4_990..=5_050;
 /// The factory block's two bytes for the model.
 const DLA32: [u8; 2] = [0x00, 0xFA];
 const DLA16: [u8; 2] = [0x00, 0xFC];
+
+/// What the bench switches on to compare (`failure.rs`).
+const QUICK_RELAY: u8 = 0x20;
 
 /// The firmware is stuck when it has not got through a run in this many cycles.
 const PATIENCE: u64 = 4_000_000_000;
@@ -67,6 +70,8 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
     // the analyser's times: 13.3 µs from a "ready" to its event, 11.1 for the test stream
     let relay = Setup {
         relay: true,
+        packets: 4,
+        behaviour: 0,
         event_cycles: 1600,
         frame_cycles: FAST_FRAMES,
         gap_cycles: 0,
@@ -85,6 +90,7 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         model: DLA32,
     };
     let slow = Setup { frame_cycles: SLOW_FRAMES, ..relay };
+    let quick = Setup { behaviour: QUICK_RELAY, ..relay };
     let stream = Setup { relay: false, event_cycles: 1330, ..relay };
     vec![
         ("relay", relay, Holds::ShortPath),
@@ -164,6 +170,28 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
             Setup { moves_first: Some(MovesFirst::Number(150)), ..slow },
             Holds::Rate(250.0),
         ),
+        // the bench's settings of #532, and bursts of five
+        ("quick relay", quick, Holds::ShortPath),
+        ("relay, bursts of 5", Setup { packets: 5, event_cycles: 1870, ..relay }, Holds::ShortPath),
+        ("quick relay, bursts of 5", Setup { packets: 5, event_cycles: 1870, ..quick }, Holds::ShortPath),
+        ("quick relay, frames at 256 MB/s", Setup { behaviour: QUICK_RELAY, ..slow }, Holds::Rate(250.0)),
+        ("quick relay beside commands", Setup { ask_every: Some(7), ..quick }, Holds::Ends),
+        (
+            "quick relay, outputs set with the reads taken back",
+            Setup { ask_every: Some(40), outputs_in: Some(READS_BACK), ..quick },
+            Holds::Sets,
+        ),
+        (
+            "quick relay, the program frozen or killed with an output on",
+            Setup { ask_every: Some(7), outputs_in: Some(0), silent: Some(Silent::Streaming), ..quick },
+            Holds::GoesOff,
+        ),
+        (
+            "quick relay, a computer that takes each burst 1.9 s late with an output on",
+            Setup { ask_every: Some(7), outputs_in: Some(0), silent: Some(Silent::Slow), ..quick },
+            Holds::StaysOn,
+        ),
+        ("quick relay, frame 4,003 damaged", Setup { damaged: Some(4003), ..quick }, Holds::Damaged),
         ("relay on a DLA-16 Plus", Setup { model: DLA16, ..relay }, Holds::ShortPath),
         ("an unknown model", Setup { model: [0x12, 0x34], bursts: 0, ..relay }, Holds::Dark),
         ("a factory block never written", Setup { model: [0xFF, 0xFF], bursts: 0, ..relay }, Holds::Dark),
@@ -222,7 +250,7 @@ fn fault(seen: &Seen, setup: &Setup, holds: &Holds) -> Option<String> {
         return Some(format!("{} commands got {} replies", seen.asked, seen.answered));
     }
     let lost = setup.damaged.or(setup.again.filter(|_| setup.turns).map(|every| every - 1));
-    let whole = lost.map(|frame| frame - frame % u64::from(BURST_PACKETS));
+    let whole = lost.map(|frame| frame - frame % u64::from(setup.packets));
     if seen.halted_after != whole {
         return Some(format!("the endpoint was halted after {:?} packets, not {whole:?}", seen.halted_after));
     }
@@ -266,7 +294,9 @@ fn fault(seen: &Seen, setup: &Setup, holds: &Holds) -> Option<String> {
         }
         Holds::GivesUp if seen.answered != 1 => Some("the frame that did not go got no reply".to_string()),
         Holds::GivesUp if seen.stops == 0 => Some("the design was not told to stop".to_string()),
-        Holds::Rate(least) if seen.rate_mb() < least => Some(format!("slower than {least:.0} MB/s")),
+        Holds::Rate(least) if seen.rate_mb(setup.packets) < least => {
+            Some(format!("slower than {least:.0} MB/s"))
+        }
         _ => None,
     }
 }
@@ -295,9 +325,10 @@ fn main() -> ExitCode {
                     println!("{name}: ended after {taken} packets");
                 } else {
                     println!(
-                        "{name}: {:.0} MB/s, {:.1} % on the short path, {longest:.1} µs without a look at most",
-                        seen.rate_mb(),
+                        "{name}: {:.0} MB/s, {:.1} % on the short path, {:.2} µs from an end to the next ready, {longest:.1} µs without a look at most",
+                        seen.rate_mb(setup.packets),
                         seen.within(SHORT_QUARTERS) * 100.0,
+                        seen.answer_us(),
                     );
                 }
                 if matches!(holds, Holds::Sets) {

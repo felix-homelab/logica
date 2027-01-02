@@ -11,7 +11,6 @@ use std::collections::VecDeque;
 
 /// The core's clock.
 pub const CYCLES_PER_US: u64 = 120;
-pub const BURST_PACKETS: u32 = 4;
 const PACKET_BYTES: u32 = 1024;
 
 /// What a register access costs beyond the instruction itself.
@@ -42,7 +41,7 @@ const CONTROL_BUFFER: usize = 0x800;
 const RING: u32 = RAMX + 0x1000;
 /// The record of a failure and the last steps.
 const FAILURES: u32 = RAMX + 0x0C40;
-const RING_SLOTS: u64 = 48;
+const RING_SLOTS: u32 = 48;
 
 /// Registers, from the blocks' start.
 const CREDIT_PORT: u32 = 0x1068;
@@ -146,6 +145,10 @@ pub enum MovesFirst {
 pub struct Setup {
     /// The FPGA's frames; else the firmware's test stream.
     pub relay: bool,
+    /// The packets in a burst.
+    pub packets: u32,
+    /// The firmware's behaviours that are switched on first (`failure.rs`).
+    pub behaviour: u8,
     /// From a "ready" to the event at the burst's end.
     pub event_cycles: u64,
     /// The time one frame of 1,024 bytes takes on the link from the FPGA.
@@ -193,6 +196,8 @@ pub struct Seen {
     /// Cycles from the end of a burst that went whole to the next "ready", one entry a class of
     /// a quarter of a microsecond, the last one for everything above.
     answers: [u32; 32],
+    /// The same cycles summed.
+    answering: u64,
     /// Bursts armed with another packet than the next one.
     pub wrong: u32,
     /// How often the host was told of the control endpoint before that was armed.
@@ -228,9 +233,16 @@ impl Seen {
         f64::from(self.answers.iter().take(quarters).sum::<u32>()) / f64::from(all.max(1))
     }
 
+    /// The same time on average, in microseconds: the firmware's part of a burst.
     #[allow(clippy::cast_precision_loss)]
-    pub fn rate_mb(&self) -> f64 {
-        let bytes = f64::from(self.bursts) * f64::from(BURST_PACKETS * PACKET_BYTES);
+    pub fn answer_us(&self) -> f64 {
+        let all: u32 = self.answers.iter().sum();
+        self.answering as f64 / f64::from(all.max(1)) / CYCLES_PER_US as f64
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    pub fn rate_mb(&self, packets: u32) -> f64 {
+        let bytes = f64::from(self.bursts) * f64::from(packets * PACKET_BYTES);
         bytes * CYCLES_PER_US as f64 / self.cycles.max(1) as f64
     }
 }
@@ -301,7 +313,8 @@ impl Chip {
         code.get_mut(start..start + image.len()).ok_or("the image is too long")?.copy_from_slice(image);
         let mut blocks = vec![0; BLOCKS_BYTES];
         blocks[FLASH_WORD..FLASH_WORD + 2].copy_from_slice(&setup.model);
-        let stream = [0x0A, 0xDB, 4, u8::from(setup.relay), 0, 0, 0x10, 0];
+        let [packets, ..] = setup.packets.to_le_bytes();
+        let stream = [0x0A, 0xDB, packets, u8::from(setup.relay), 0, 0, 0x10, 0];
         Ok(Self {
             cycles: 0,
             setup,
@@ -317,7 +330,9 @@ impl Chip {
             commands: if setup.bursts == 0 {
                 ASKS.map(<[u8]>::to_vec).into()
             } else {
-                [vec![0x0A, 0xDC, 1, 0x4B, 0x21], stream.to_vec()].into()
+                let behave = vec![0x0A, 0xDD, 2, setup.behaviour];
+                let first = (setup.behaviour != 0).then_some(behave);
+                first.into_iter().chain([vec![0x0A, 0xDC, 1, 0x4B, 0x21], stream.to_vec()]).collect()
             },
             stage: 0,
             frames: VecDeque::new(),
@@ -616,7 +631,9 @@ impl Chip {
             }
             0x07 => {
                 self.burst = ready >> 6 & 0x1F;
-                let next = RING + u32::try_from(self.taken % RING_SLOTS).unwrap_or(0) * PACKET_BYTES;
+                // whole bursts only, as many as fit
+                let slots = RING_SLOTS / self.setup.packets * self.setup.packets;
+                let next = RING + u32::try_from(self.taken % u64::from(slots)).unwrap_or(0) * PACKET_BYTES;
                 let armed = self.register(STREAM);
                 if armed >> 26 & 3 == STALLED {
                     // the host's read fails, and it asks why
@@ -672,6 +689,7 @@ impl Chip {
             if let Some(ended) = ended {
                 let class = usize::try_from((self.cycles - ended) * 4 / CYCLES_PER_US).unwrap_or(usize::MAX);
                 self.seen.answers[class.min(self.seen.answers.len() - 1)] += 1;
+                self.seen.answering += self.cycles - ended;
             }
         }
     }

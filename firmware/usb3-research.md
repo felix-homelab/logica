@@ -1304,9 +1304,109 @@ for a lost command: at best one break in about 20 commands would be left.
 **To take this up again** it would need a recording of the link by a USB 3 protocol analyser, or a word
 of the chip's maker on transfers of two endpoints that meet, and the same runs on another computer.
 
+### How fast it could be, and what HydraUSB3 does
+
+Written on 2027-01-02 for [#532](https://github.com/felix-homelab/logica/issues/532), without a
+device. Every number says whether it was measured, calculated or comes from the emulator. MB is a
+million bytes.
+
+**Two units were mixed up.** `dla_fw usb3 stream` counted in units of 1,048,576 bytes and called them
+MB until this note; `usb3 relay` always counted in millions. So the test stream's 311.5 of 2026-12-25
+is 326.6 MB/s, and the 312 once measured with bursts of five is 327.4 MB/s, which is what the formula
+below gives. The relay's 302 to 307 MB/s were right. Rates of `usb3 stream` noted before
+2027-01-02 are in MiB/s, also where they say MB/s.
+
+**What HydraUSB3's 336.6 MB/s measures** (read in their code and README):
+
+- From the device to the computer: 100 reads of 8 MiB with libusb, one after the other, on Windows 10.
+  Their README says more than 330 MB/s, depending on the computer.
+- Nothing fills the buffer: the same 4 KiB are sent again and again, and the computer does not check
+  them. Their test that does check, 4 KiB there and back, gives 53 to 55 MB/s.
+- Bursts of 4 packets, like ours. The descriptor announces exactly 4, where ours announces 16. They
+  went back to 4 in August 2022 because 8 and more had "issue on some PC"; here 6 and more fail.
+- After a burst they write the address, the control register and the "ready", and nothing else. We also
+  wait for the register to be steady, acknowledge the event in the order that loses none, and count.
+
+A burst takes 12.17 µs there and 12.54 µs in our test stream (calculated from the rates): 3 %. How
+much of that is the other computer cannot be told from the numbers. Their firmware has no relay, so
+336.6 MB/s is not a rate anybody has seen with data that comes from somewhere.
+
+**Where the time of a burst goes** (calculated from measured rates):
+
+| | Fixed part | Each packet |
+|---|---|---|
+| Test stream, bursts of 1 to 5, 2026-12-19 | 4.40 µs | 2.24 µs |
+| Test stream, bursts of 4, 2026-12-25 | 3.56 µs | the same, assumed |
+| Relay, 302 to 307 MB/s, 2026-12-25 | 4.35 to 4.57 µs | the same, assumed |
+| Relay that counted, 291.7 MB/s, 2026-12-25 | 5.06 µs | the same, assumed |
+| HydraUSB3 | 3.19 µs | the same, assumed |
+
+In the run that counted, the host stopped 7,130 of 65,536 bursts before their end. A stop costs about
+7 to 8 µs (calculated), so stops took about 18 MB/s of that run: more than any other single item.
+
+**What could make the relay faster:**
+
+| Candidate | Expected for the relay | Memory | Risk | State |
+|---|---|---|---|---|
+| Work the next burst out before this one ends, and look at nothing else near its end | 320 to 327 MB/s in bursts of 4 (calculated) | 744 bytes of image, with the settings below | an arming at another moment may meet more stops | built: `quick-relay` |
+| Bursts of 5 | 316 to 324 MB/s alone, 332 to 341 with the above (calculated, for stops at 11 and 5 %) | the ring uses 45 of its 48 slots | on 2026-12-20, with an older loop, one burst in five was stopped and it was slower | needs no new image |
+| Announce the burst that is used, as HydraUSB3 does | unknown; fewer stops if the host plans by it | none | the computer has to see the device anew | built: `announces-4`, `announces-5` |
+| Arm at a better moment (`LOGICA_RELAY_ARM`) | unknown; stops depend on it | none | none | needs no new image |
+| A shorter wait when a burst was stopped | about 2 µs for each stop (calculated) | none | a packet sent twice, seen once in 10 GB | not built |
+| Bursts of 6 and more | - | - | they fail here, and 8 and more failed for HydraUSB3 | excluded |
+| Two buffers in turn | - | - | an endpoint has one set of registers; two stream endpoints would meet, which breaks the stream (above) | not built |
+| Larger or more reads on the computer | none on macOS (measured before) | none | none | not measured on Windows with today's firmware |
+
+**`quick-relay` in the emulator:** the next "ready" comes 0.84 µs after a burst's end, where it is
+1.89 µs without.
+
+| Run | Without | With |
+|---|---|---|
+| Relay, bursts of 4 | 267 MB/s | 286 MB/s |
+| Relay, bursts of 5 | 291 MB/s | 308 MB/s |
+| Frames that come at 256 MB/s | 256 MB/s | 256 MB/s |
+| Beside commands all the time | 229 MB/s | 224 MB/s |
+
+No burst had a wrong packet. A damaged frame, outputs set beside the relay, a slow computer and one
+that is gone ended as they do without. The emulator's host takes 13.3 µs for every burst of 4 whenever
+it is armed, so its rates are lower than the analyser's and only the microsecond counts. Arming later
+by 1 µs once cost 0.76 µs a burst on the analyser (measured on 2026-12-23), which gives the 320 to
+327 MB/s above.
+
+**What the emulator cannot show:** whether the host stops more or fewer bursts, whether the event is
+really cleared when it is acknowledged before the wait, and what the announced burst changes. If the
+event is not cleared, no packet is lost: it is taken for a repeated one, and the count of events that
+met in `usb3 last` grows with every burst.
+
+#### The plan for the analyser
+
+Not run. It needs one installation, with the maintainer's yes for that image; going back to the old
+one is a second. Same Mac, port and cable throughout, the pattern design of build 246 loaded.
+
+1. **The image that is installed, before anything is changed:** `dla_fw usb3 relay 262144 4 100000000
+   counted` and `dla_fw usb3 stream 1024 4`, ten times each. Use the `dla_fw` of this change for both
+   images, for the unit.
+2. **The new image with nothing switched on:** the same. It must not be slower than step 1 by more than
+   the spread of the runs.
+3. **Settings in turn, ten rounds,** so that a drift of the computer meets all alike. Each round: relay
+   with 4 and with 5, with `usb3 behaviour usual` and with `usb3 behaviour quick-relay`. After each
+   run note the rate, the stops and the share on the short path.
+4. **The moment of arming:** `LOGICA_RELAY_ARM` from 3 to 20 with `quick-relay`, three runs each, with
+   the better burst of step 3.
+5. **The announced burst:** `usb3 behaviour quick-relay announces-5`, then `usb3 leave` and `usb3
+   stay`, and step 3's runs with 5; the same with `announces-4` and 4.
+6. **A busy computer:** the best setting and `usual`, ten rounds with ten `yes > /dev/null` running.
+7. **Use:** with the best setting, a capture of 10 minutes at the highest stock rate; outputs changed
+   during it with the reads taken back; stopped and started 50 times without replugging; the program
+   frozen for 1 s and for 10 s. Outputs off at the end.
+
+**It passes when** every block of every run is right and none is lost; the relay's median is above that
+of `usual` by more than the spread, idle and busy; no run is below 280 MB/s; the events that met do not
+grow with the bursts; and step 7 ends as with `usual`. One wrong or repeated block ends the trial.
+
 ## Provenance
 
-All sources were opened on 2026-12-14. Nothing was copied, translated or ported: register and bit
+All sources were opened on 2026-12-14, but for the speed test's on 2027-01-02. Nothing was copied, translated or ported: register and bit
 names, addresses, constants the hardware demands and the order of steps were taken as facts and
 written in our own words.
 
@@ -1318,6 +1418,7 @@ written in our own words.
 | `megabyte1024/fnirsi-dla-firmware`, local clone at commit `bfe8fa8` (2026-12-06): `mcu/src/usb3.c`, `usb3.h`, `usb3_descriptors.c`, `system.c`, `interrupts.c`, `vectors.S`, `ch569_regs.h`, `port/*.h`, `stall_watch.c`, parts of `app.c`, `app_protocol.c/.h`, `data_path.h`, `sample_offer.c/.h`, `link/dla16_app.ld`, `third_party/README.md`, the patch file | MIT (`LICENSE`, SPDX headers) | How a firmware on this board uses the block: the 100 ms wait, the 4 s give-up, burst sizes, descriptors, the clear-halt handling, the stream's re-arming, the ERDY repeats, the bare interrupt stubs |
 | `hydrausb3/wch-ch56x-bsp`, commit `8ac96dfeb1dca2775045f42f58f5e1805466fc58` (2024-03-04): `drv/CH56xSFR.h`, `rvmsis/core_riscv.h`, `drv/CH56x_clk.c`, `CH56x_sys.c`, `CH56x_pwr.c`, `CH56x_bsp.c` (parts), `ld/Link.ld` and `startup/startup_CH56x.S` (searched), `usb/usb_devbulk/CH56x_usb30_devbulk.c`, `CH56x_usb30_devbulk_LIB.h`, `CH56x_usb30_devbulk.h`, `CH56x_usb20_devbulk.c` (init only), `README.md` | Apache-2.0 (`LICENSE`; SPDX headers; copyright WCH and the HydraUSB3 author) | The register map and names, bit constants, helper semantics, the start and stop sequences, the link and endpoint handlers, the 0.56 s timer, interrupt numbers, the PFIC layout |
 | `hydrausb3/wch-ch56x-lib`, commit `3b056b5246eba7e6a20af828d0284a59e3799883` (2025-02-24): `src/wch-ch56x-lib/usb/usb30.c`, `usb30.h`, `usb30_utils.h`, `usb20.c` (init, reset and suspend parts), `docs/USB30.md`, `README.md` (searched), one test's `main.c` (init order) | Apache-2.0 (`LICENSE`; copyright WCH, the HydraUSB3 author, Quarkslab) | The corrected burst and short-packet handling, bit 29 of the OUT status, the fallback on SS.Disabled, the endpoint limit, Set Configuration handling |
+| HydraUSB3's speed test, opened on 2027-01-02 as the maintainer allowed that day: `hydrausb3/hydrausb3_host`, commit `cd31dfc9d1a5a29f8c25f46c7a5788553c4611cd` (2023-10-29): `HydraUSB3_USB_benchmark/HydraUSB3_USB_benchmark.c` and `README.md`, `libusb_portable/libusb_portable.c` (the read and speed functions). `hydrausb3/hydrausb3_fw`, commit `88879fa5ff84627e43722ddcd73f83cf00c3581d` (2023-04-25): `HydraUSB3_USB/README.md`, `User/Main.c`, `User/usb_cmd.c`, and the message of commit `84245d7`. `wch-ch56x-bsp` and `wch-ch56x-lib` at the commits above: also `usb/usb_devbulk/CH56x_usb_devbulk_desc_cmd.c` and parts of `tests/scripts/test_speedtest.py` | Apache-2.0 (SPDX headers or the repository's `LICENSE`; no file had WCH's restricting header) | What the 336.6 MB/s measures: direction, size of the reads, burst and announced burst, that nothing fills or checks the buffer, and which registers are written after a burst |
 | WCH, CH569/CH565 datasheet V1.0 (Chinese), fetched as a PDF from a distributor's mirror (`dfsimg2.hqewimg.com/…/wKhk7l_0BqaAYDysABZLe6afb5U092.pdf`); text extracted locally | Vendor datasheet, no licence; read for facts | Chapter 17 (that USBSS is not documented), the base address, RAMX and the DMA rule, the clock tree and its registers, sleep and power registers, the interrupt table, pins, supply currents |
 | `ch32-rs/ch32-data`, commit `066350b833a406cecc7064eaa3940f0b9c799d78` (2026-12-10): `data/registers/usbss_h4.yaml`, `data/peripherals/H4_USBSS.yaml`, `data/chips/CH569.yaml`, `data/interrupts/CH56X.yaml`, `README.md` | MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`, README) | The CH32H417's documented meanings of the link registers' bits, used as an analogy; that `CH569.yaml` has no peripherals yet; the interrupt numbers |
 | GitHub issue and pull request texts (through the public API): `hydrausb3/wch-ch56x-bsp` #3; `hydrausb3/hydrausb3_fw` #23; `hydrausb3/wch-ch56x-lib` #5, #18 (and the titles of #13, #17); `openwch/ch569` #6; `HydraDancer/hydradancer_fw` #3 (title) | Discussion text | `UEP0_DMA` reads 0; the "enumerates as USB 2" report; the USB 2 pitfalls; that there is no reference manual |

@@ -9,6 +9,7 @@
 
 use logica_dla_bootloader::usb::{self, COMMAND_ENDPOINT, REPLY_ENDPOINT};
 
+use crate::failure::{ANNOUNCES_4, ANNOUNCES_5};
 use crate::names::{MANUFACTURER_STRING, PRODUCT_STRING};
 
 /// Packet size of the control endpoint and of the bulk endpoints at SuperSpeed.
@@ -105,6 +106,26 @@ pub const CONFIGURATION: [u8; 57] = [
     0, // its companion: bursts of sixteen packets
 ];
 
+/// The same with a shorter longest burst on the stream, for the bench ([`ANNOUNCES_4`]).
+static BURSTS_OF_4: [u8; 57] = with_bursts_of(4);
+static BURSTS_OF_5: [u8; 57] = with_bursts_of(5);
+
+const fn with_bursts_of(packets: u8) -> [u8; 57] {
+    let mut configuration = CONFIGURATION;
+    configuration[53] = packets - 1;
+    configuration
+}
+
+fn announced(behaviour: u8) -> &'static [u8] {
+    if behaviour & ANNOUNCES_4 != 0 {
+        &BURSTS_OF_4
+    } else if behaviour & ANNOUNCES_5 != 0 {
+        &BURSTS_OF_5
+    } else {
+        &CONFIGURATION
+    }
+}
+
 /// The binary object store at SuperSpeed: the USB 2.0 extension (link power management, which
 /// a SuperSpeed device has to name), the SuperSpeed capability (high speed and SuperSpeed,
 /// everything works from high speed on, the longest exit latencies the fields allow), and the
@@ -152,15 +173,16 @@ pub enum Control {
     Stall,
 }
 
-/// Decides a setup packet at SuperSpeed. `configuration` is the value last set.
-pub fn control(setup: &[u8; 8], configuration: u8) -> Control {
+/// Decides a setup packet at SuperSpeed. `configuration` is the value last set, `behaviour` what the
+/// bench has switched on.
+pub fn control(setup: &[u8; 8], configuration: u8, behaviour: u8) -> Control {
     let [kind, request, value_low, value_high, _, _, length_low, length_high] = *setup;
     let requested = usize::from(u16::from_le_bytes([length_low, length_high]));
     let cut = |data: &'static [u8]| Control::Data(data.get(..requested).unwrap_or(data));
     if kind & 0x60 == 0 {
         match (request, value_high) {
             (GET_DESCRIPTOR, 1) => return cut(&DEVICE),
-            (GET_DESCRIPTOR, 2) => return cut(&CONFIGURATION),
+            (GET_DESCRIPTOR, 2) => return cut(announced(behaviour)),
             (GET_DESCRIPTOR, 0x0F) => return cut(&BOS),
             // No other speed is described at SuperSpeed.
             (GET_DESCRIPTOR, 6 | 7) => return Control::Stall,
@@ -188,6 +210,10 @@ pub fn control(setup: &[u8; 8], configuration: u8) -> Control {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn control(setup: &[u8; 8], configuration: u8) -> Control {
+        super::control(setup, configuration, 0)
+    }
 
     fn get_descriptor(kind: u8, index: u8, length: u16) -> [u8; 8] {
         let [low, high] = length.to_le_bytes();
@@ -257,6 +283,18 @@ mod tests {
         assert_eq!(control(&get_descriptor(0x0F, 0, 50), 0), Control::Data(&BOS));
         assert_eq!(control(&get_descriptor(6, 0, 10), 0), Control::Stall, "no qualifier at SuperSpeed");
         assert_eq!(control(&get_descriptor(7, 0, 10), 0), Control::Stall);
+    }
+
+    #[test]
+    fn the_bench_can_have_shorter_bursts_announced_and_nothing_else_changes() {
+        let others = !(ANNOUNCES_4 | ANNOUNCES_5);
+        for (behaviour, burst) in [(0, 16), (others, 16), (ANNOUNCES_4, 4), (ANNOUNCES_5, 5)] {
+            let mut expected = CONFIGURATION;
+            expected[53] = burst - 1;
+            let said = super::control(&get_descriptor(2, 0, 512), 0, behaviour);
+            let Control::Data(said) = said else { panic!("no configuration") };
+            assert_eq!(said, expected, "{behaviour:#x}");
+        }
     }
 
     #[test]

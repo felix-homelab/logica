@@ -93,10 +93,17 @@ project was opened to write this code. The frames it checks are those of our own
 (`gateware/send`). What the block did on the device that day (README, "The link to the
 FPGA") is our own measurement.
 
+The relay that works its next burst out ahead (`Burst::chase` in `src/events.rs`) and the announced
+burst of 4 or 5 (`src/usb3_control.rs`) are written new on 2027-01-02 by an AI agent (Claude) for #532.
+Before that it read HydraUSB3's speed test (Apache-2.0) for facts, as the maintainer allowed that
+day. Two facts led to this: their firmware does nothing between a burst's end and the next arming but
+write the registers, and it announces the burst it uses. No code was copied or translated. Files and
+commits are in `../usb3-research.md`, "Sources opened".
+
 ## Sources not used
 
 - WCH's example code and libraries. The HydraUSB3 code was not used for anything but the
-  facts about the USB 3 block and the chip's ID named above.
+  facts about the USB 3 block, its speed test and the chip's ID named above.
 - The vendor's MCU application and its disassembly, beyond the facts already in
   `mcu-firmware.md`.
 

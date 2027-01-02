@@ -139,6 +139,17 @@ impl Ring {
         (waiting >= two).then(|| self.slot_after(self.taken_slot))
     }
 
+    /// The same, but only while half of the ring or more waits for the host: then the FPGA is ahead,
+    /// and it does no harm when its next credit comes some microseconds late.
+    #[inline(always)]
+    pub fn burst_after_in_reserve(&self) -> Option<u32> {
+        #[allow(clippy::cast_possible_wrap)]
+        let waiting = self.received.wrapping_sub(self.taken) as i32;
+        #[allow(clippy::cast_possible_wrap)]
+        let half = (self.slots / 2).max(2 * self.packets) as i32;
+        (waiting >= half).then(|| self.slot_after(self.taken_slot))
+    }
+
     #[inline(always)]
     fn slot_after(&self, slot: u32) -> u32 {
         let next = slot + self.packets;
@@ -213,6 +224,22 @@ mod tests {
             ring.received(1);
         }
         assert_eq!(ring.point(), None, "the relay's frames are all asked for");
+    }
+
+    #[test]
+    fn the_next_burst_is_in_reserve_from_half_a_ring_on() {
+        for (packets, half) in [(1, 24), (4, 24), (5, 22), (16, 32)] {
+            // across the wrap of the counts too
+            for from in [0, u32::MAX - 10] {
+                let mut ring = Ring::starting_at(packets, None, from);
+                for came in 1..=half {
+                    assert_eq!(ring.burst_after_in_reserve(), None, "{packets} packets, {}", came - 1);
+                    ring.received(1);
+                }
+                assert_eq!(ring.burst_after_in_reserve(), Some(packets), "{packets} packets");
+                assert_eq!(ring.burst_after_in_reserve(), ring.burst_after_ready());
+            }
+        }
     }
 
     #[test]

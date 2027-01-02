@@ -37,8 +37,11 @@ pub const BETWEEN_BURSTS: u8 = 0x02;
 pub const SPACED_READY: u8 = 0x04;
 pub const HELD_LOOKS_AGAIN: u8 = 0x08;
 pub const RESTARTS_SILENT: u8 = 0x10;
+pub const QUICK_RELAY: u8 = 0x20;
+pub const ANNOUNCES_4: u8 = 0x40;
+pub const ANNOUNCES_5: u8 = 0x80;
 /// Their names for a command line, and what each does.
-pub const BEHAVIOURS: [(u8, &str, &str); 5] = [
+pub const BEHAVIOURS: [(u8, &str, &str); 8] = [
     (
         NO_SEARCH,
         "no-search",
@@ -60,6 +63,17 @@ pub const BEHAVIOURS: [(u8, &str, &str); 5] = [
         "restarts-silent",
         "the firmware starts its USB 3 side again when something waits for the computer and nothing was heard for 1 s",
     ),
+    (
+        QUICK_RELAY,
+        "quick-relay",
+        "a relay with frames in reserve looks only at its burst when that is about to end, with the next one worked out before",
+    ),
+    (
+        ANNOUNCES_4,
+        "announces-4",
+        "the stream's endpoint is announced with bursts of 4 packets and not 16, from the next start of USB 3 on",
+    ),
+    (ANNOUNCES_5, "announces-5", "the same with bursts of 5; not together with announces-4"),
 ];
 
 /// Reads the record from byte `offset` on.
