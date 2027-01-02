@@ -301,8 +301,9 @@ pub struct Capture {
     pub store: CaptureStore,
     /// The file it was opened from or last saved to.
     pub path: Option<PathBuf>,
-    /// Whether the store reads from `path` itself (an opened or saved `.lacap`).
-    pub backed_by_path: bool,
+    /// The `.lacap` it was opened from, which its store reads for as long as it is open, whatever
+    /// it is saved as since. Without one the store has a working file, or memory.
+    pub reads: Option<PathBuf>,
     pub decoders: BTreeMap<String, Decoder>,
     /// Virtual analog channels (ADR 0010).
     pub analog: BTreeMap<String, crate::analog::Analog>,

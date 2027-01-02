@@ -524,8 +524,8 @@ impl Engine {
             Capture {
                 meta,
                 store,
+                reads: path.clone().filter(|_| backed),
                 path,
-                backed_by_path: backed,
                 decoders: BTreeMap::new(),
                 analog: BTreeMap::new(),
                 markers: BTreeMap::new(),

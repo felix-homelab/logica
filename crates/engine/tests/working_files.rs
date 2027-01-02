@@ -1,5 +1,6 @@
 //! What becomes of a capture's working file, `c1.lacap` in the working folder: it goes with the
-//! capture when that is closed, and never a file a person opened or saved to.
+//! capture when that is closed, and never a file a person opened or saved to. Nothing is written
+//! onto a file that an open capture reads its data from.
 
 use std::path::{Path, PathBuf};
 
@@ -179,7 +180,7 @@ fn an_import_that_fails_leaves_no_working_file() {
 }
 
 #[test]
-fn a_file_a_person_opened_or_saved_to_in_the_working_folder_stays() {
+fn a_file_a_person_opened_in_the_working_folder_stays() {
     let dir = Folder::new("theirs");
     // the working file of an earlier run, opened under the number it had
     let mut e = dir.engine();
@@ -191,16 +192,6 @@ fn a_file_a_person_opened_or_saved_to_in_the_working_folder_stays() {
     assert_eq!(open(&mut e, &dir.work("c1.lacap")), "c1");
     close(&mut e, "c1");
     assert_eq!(dir.left(), ["c1.lacap"]);
-
-    // another capture saved over the working file of one that is open
-    let a = capture(&mut e, 100_000, json!({}));
-    let b = capture(&mut e, 100_000, json!({}));
-    let working = dir.work(&format!("{b}.lacap"));
-    run(&mut e, "file.save", json!({ "capture": a, "path": working }));
-    close(&mut e, &a);
-    close(&mut e, &b);
-    assert!(working.exists(), "the only copy of {a}");
-    assert!(!dir.work(&format!("{a}.lacap")).exists());
 }
 
 #[test]
@@ -227,4 +218,119 @@ fn quitting_without_closing_leaves_the_working_file_until_its_number_comes_again
     let c = capture(&mut e, 1000, json!({}));
     close(&mut e, &c);
     assert!(dir.left().is_empty());
+}
+
+/// An engine that keeps almost nothing in memory, so that captures depend on their files.
+fn engine_on_disk(dir: &Folder) -> Engine {
+    let data_dir = Some(dir.0.join("work"));
+    Engine::new(EngineConfig { synthetic: true, data_dir, cache_budget: 1, ..EngineConfig::default() })
+}
+
+/// That saving `capture` to `path` is refused, saying `why`, and every open capture still has its
+/// data.
+fn refused(e: &mut Engine, dir: &Folder, capture: &str, path: &Path, why: &str) {
+    let said = try_run(e, "file.save", json!({ "capture": capture, "path": path })).unwrap_err();
+    assert!(said.contains(why) && said.contains("Choose another name"), "{}: {said}", path.display());
+    let ids: Vec<String> = run(e, "session.get", json!({}))["captures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap().to_string())
+        .collect();
+    for id in ids {
+        // reads every chunk
+        let whole = dir.0.join("whole.lacap");
+        run(e, "file.save", json!({ "capture": id, "path": whole }));
+        std::fs::remove_file(whole).unwrap();
+    }
+}
+
+/// Whether the folder's disk takes upper and lower case for the same name.
+fn ignores_case(dir: &Folder) -> bool {
+    std::fs::write(dir.0.join("case"), b"").unwrap();
+    dir.0.join("CASE").exists()
+}
+
+#[test]
+fn saving_onto_the_working_file_of_an_open_capture_is_refused() {
+    let dir = Folder::new("onto");
+    let mut e = engine_on_disk(&dir);
+    let a = capture(&mut e, 50_000_000, json!({}));
+    let b = capture(&mut e, 50_000_000, json!({ "keep": { "seconds": 10.0 } }));
+    let size = || std::fs::metadata(dir.work("c1.lacap")).unwrap().len();
+    let before = size();
+    assert!(before > 1000, "the data is in the file");
+
+    refused(&mut e, &dir, &a, &dir.work("c1.lacap"), "the data of this capture");
+    refused(&mut e, &dir, &b, &dir.work("c1.lacap"), "the data of the open capture c1");
+    refused(&mut e, &dir, &a, &dir.work("c2.lacap"), "the data of the open capture c2");
+    refused(&mut e, &dir, &a, &dir.0.join("work/../work/./c1.lacap"), "the data of this capture");
+    if ignores_case(&dir) {
+        refused(&mut e, &dir, &a, &dir.0.join("WORK/C1.LACAP"), "the data of this capture");
+    }
+    assert!(size() >= before);
+
+    // it has no file there once it is closed, and the name is free
+    close(&mut e, &b);
+    run(&mut e, "file.save", json!({ "capture": a, "path": dir.work("c2.lacap") }));
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_through_a_link_onto_a_working_file_is_refused() {
+    let dir = Folder::new("links");
+    let mut e = engine_on_disk(&dir);
+    let a = capture(&mut e, 50_000_000, json!({ "keep": { "seconds": 10.0 } }));
+    std::fs::write(dir.work("c1.lacap.1"), b"a segment").unwrap();
+    std::os::unix::fs::symlink(dir.0.join("work"), dir.0.join("folder")).unwrap();
+    std::os::unix::fs::symlink(dir.work("c1.lacap"), dir.0.join("soft.lacap")).unwrap();
+    std::os::unix::fs::symlink(dir.work("c1.lacap.1"), dir.0.join("segment.lacap")).unwrap();
+    std::fs::hard_link(dir.work("c1.lacap"), dir.0.join("hard.lacap")).unwrap();
+    for path in ["folder/c1.lacap", "soft.lacap", "segment.lacap", "hard.lacap"] {
+        refused(&mut e, &dir, &a, &dir.0.join(path), "the data of this capture");
+    }
+}
+
+#[test]
+fn saving_onto_a_file_open_in_another_tab_is_refused_and_onto_its_own_is_not() {
+    let dir = Folder::new("tab");
+    let mut e = engine_on_disk(&dir);
+    let file = dir.0.join("mine.lacap");
+    let a = capture(&mut e, 50_000_000, json!({}));
+    run(&mut e, "file.save", json!({ "capture": a, "path": file }));
+    let b = open(&mut e, &file);
+
+    // without a path it would go to the file saved before, which the other tab now reads
+    let said = try_run(&mut e, "file.save", json!({ "capture": a })).unwrap_err();
+    assert!(said.contains("open as mine.lacap (c2)") && said.contains("close c2 first"), "{said}");
+    refused(&mut e, &dir, &a, &file, "open as mine.lacap");
+
+    // an opened file is saved in place, also in another spelling, and when it was saved as another
+    // one meanwhile (as `refused` does)
+    let spelled = if ignores_case(&dir) { dir.0.join("MINE.lacap") } else { file.clone() };
+    for path in [&file, &spelled, &dir.0.join("other.lacap"), &file] {
+        run(&mut e, "channel.rename", json!({ "capture": b, "channel": 0, "name": "RX" }));
+        run(&mut e, "file.save", json!({ "capture": b, "path": path }));
+        let again = open(&mut e, path);
+        let open = run(&mut e, "session.get", json!({}))["captures"].as_array().unwrap().clone();
+        let channels = &open.iter().find(|c| c["id"] == again.as_str()).unwrap()["channels"];
+        assert_eq!(channels[0]["name"], "RX", "{}", path.display());
+        close(&mut e, &again);
+    }
+    close(&mut e, &b);
+    run(&mut e, "file.save", json!({ "capture": a, "path": file }));
+}
+
+#[test]
+fn exporting_values_onto_a_working_file_is_refused() {
+    let dir = Folder::new("export");
+    let mut e = engine_on_disk(&dir);
+    let c = capture(&mut e, 50_000_000, json!({}));
+    let pwm = json!({ "capture": c, "source": "pwm", "roles": { "signal": 0 }, "settings": { "measure": "frequency" },
+                      "scaling": { "kind": "linear", "gain": 1 } });
+    run(&mut e, "analog.add", pwm);
+    let export = json!({ "capture": c, "path": dir.work("c1.lacap") });
+    let said = try_run(&mut e, "analog.export", export).unwrap_err();
+    assert!(said.contains("the data of this capture"), "{said}");
+    refused(&mut e, &dir, &c, &dir.work("c1.lacap"), "the data of this capture");
 }
