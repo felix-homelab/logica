@@ -47,6 +47,24 @@ impl Gaps {
         }
     }
 
+    /// The capture ends at `end`, which is not before the part it keeps: what was lost from there on
+    /// is not of it.
+    pub(crate) fn end_at(&mut self, end: Sample) {
+        while let Some(last) = self.kept.back_mut().filter(|last| last.end > end) {
+            self.all.samples -= last.end - last.start.max(end);
+            last.end = end;
+            if last.start >= end {
+                self.all.places -= 1;
+                self.kept.pop_back();
+            }
+        }
+    }
+
+    /// The lost samples that `at` is one of or comes right after.
+    pub(crate) fn touching(&self, at: Sample) -> Option<Range<Sample>> {
+        self.kept.iter().find(|gap| (gap.start..=gap.end).contains(&at)).cloned()
+    }
+
     /// What was lost since the capture began, also in the part a ring capture has dropped.
     pub fn all(&self) -> Lost {
         self.all
@@ -111,6 +129,30 @@ mod tests {
         gaps.add(170, 5);
         assert_eq!(gaps.all(), lost(75, 2), "right behind it");
         assert_eq!(gaps.from(0), gaps.all());
+    }
+
+    #[test]
+    fn gaps_past_the_end_are_not_of_the_capture() {
+        let mut gaps = Gaps::default();
+        for at in [10, 100, 200] {
+            gaps.add(at, 20);
+        }
+        gaps.end_at(220);
+        assert_eq!(gaps.all(), lost(60, 3), "the last one ends with it");
+        gaps.end_at(105);
+        assert_eq!((gaps.all(), gaps.from(0)), (lost(25, 2), lost(25, 2)));
+        gaps.end_at(100);
+        assert_eq!(gaps.all(), lost(20, 1), "the first sample after the end");
+    }
+
+    #[test]
+    fn a_sample_touches_the_gap_it_is_in_or_right_behind() {
+        let mut gaps = Gaps::default();
+        gaps.add(10, 5);
+        gaps.add(15, 5);
+        for (at, gap) in [(9, None), (10, Some(10..15)), (15, Some(10..15)), (20, Some(15..20)), (21, None)] {
+            assert_eq!(gaps.touching(at), gap, "{at}");
+        }
     }
 
     #[test]
