@@ -437,6 +437,9 @@ fn analyser(bench: &mut Bench) -> OurAnalyser<&mut Bench> {
     let mut device = OurAnalyser::new(firmware, dla_info());
     // the fake's threshold is there at once; tests/threshold.rs looks at the waits
     device.pause = |_| {};
+    // A real run starts at a random number. Here the first trigger table is number 1, so that
+    // it is never the 7 the old answers of tests/table.rs hold (#538).
+    device.nonce = 0;
     device
 }
 
