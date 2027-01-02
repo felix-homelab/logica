@@ -132,6 +132,9 @@ levels and needs hardware); `cargo run -p logica-fnirsi-dla --example dla_probe`
 connected analyser reports, without a capture or an output). The toolchain is pinned in
 `rust-toolchain.toml`.
 
+Builds and simulations on pds-build go into `felix-homelab/logica`; `felix-homelab/logica-ci` is
+for GitHub's release runs alone.
+
 After changing a command's input or output types:
 `LOGICA_UPDATE_CONTRACT=1 cargo test -p logica-engine --test contract`, then
 `npm run generate -w packages/api`, and commit both generated files.

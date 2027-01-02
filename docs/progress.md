@@ -72,6 +72,7 @@ Logica
 │   │   ├── [x] Analyser panel, live capture, settings dialog, command palette, themes
 │   │   ├── [x] Firmware update dialog for an analyser in our bootloader
 │   │   ├── [ ] Saved capture presets
+│   │   ├── [ ] The computer kept awake while a capture runs or waits for its trigger (#518)
 │   │   ├── [ ] The analysis views in detail; how panels dock; the minimum window size
 │   │   └── [ ] How components are documented and checked by eye
 │   └── [x] Packaging: installers per system, a smoke test of the packaged app, end-to-end tests
@@ -282,8 +283,14 @@ Logica
     │       │       (2026-12-30); voltages beyond 0.2 to 3.1 V are not checked against a wire.
     │       │       On the DLA-16 Plus it is fixed with Logica 0.4.0; from Logica 0.5.0 it
     │       │       can be chosen there too, not run on that model (#431, #469)
-    │       ├── [ ] Capture on USB 2 (#472)
-    │       └── [ ] Buffer mode: the analyser's memory (#471)
+    │       ├── [ ] Capture on USB 2 (#472): released from about 10 MB/s, without waiting for
+    │       │       Buffer mode
+    │       ├── [ ] A chosen time kept before the trigger, in the analyser's memory (#509) or by
+    │       │       Logica (#508), with repeated triggering as an option
+    │       ├── [ ] Buffer mode: the analyser's memory (#471), after #509, with packing at the
+    │       │       three fastest rates from its first version
+    │       └── [ ] Released doubled rates, for both models at once (#513), after the FPGA's
+    │               path to the memory is wider
     │
     ├── [~] Gateware for the FPGA (gateware/)
     │   ├── [x] Tools: Pango Design Suite builds our designs on the maintainer's build
@@ -548,7 +555,10 @@ Plans, as GitHub milestones, without dates:
 
 - **After DLA firmware 0.1.1:** what of the tests is still open: the threshold (#431), the trigger
   (#429) and the PWM outputs (#430, #470), above all on a DLA-16 Plus.
-- **DLA firmware 0.2.0:** a new FPGA design: doubled stream rates with denser packing (#250,
-  #372), stuck inputs freed while it runs (#457, #449), and the timing between the inputs (#372).
-- **DLA firmware 0.3.0:** Buffer mode (#471), capture on USB 2 (#472), USB IDs of our own (#326),
-  and bootloader updates from Logica (#439).
+- **DLA firmware 0.2.0:** a new FPGA design: denser packing (#250), stuck inputs freed while
+  it runs (#457, #449), and the timing between the inputs (#372). A capture whose USB connection
+  resets ends cleanly (#490); resuming it with a marked gap is examined later.
+- **DLA firmware 0.3.0:** a chosen time before the trigger, with repeated triggering as an option
+  (#508, #509), Buffer mode (#471), a wider path to the memory and with it the doubled stream
+  rates (#513), capture on USB 2 (#472), USB IDs of our own (#326), and bootloader updates from
+  Logica (#439).
