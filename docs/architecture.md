@@ -467,6 +467,12 @@ and a working file without a save in it cannot be opened. A file that was opened
 person's and stays, also in the data folder. Quitting closes no capture, so the working files of
 those still open stay (see [Quitting](#quitting)).
 
+Nothing is written onto a file an open capture reads its data from, as creating it would empty it:
+`file.save` and `analog.export` refuse the working file of any open capture and a `.lacap` open as
+another one, also through a link or in another spelling (`cmd::files::refuse_open_data`). A capture
+saved to the `.lacap` it was opened from is saved in place, also after it was saved as another file.
+On Windows a hard link is not recognised.
+
 File access is synchronous positional reads and writes behind `RandomAccess`, so level cursors and
 decoders stay plain sequential code. The window never holds capture data, only what it is drawing.
 
