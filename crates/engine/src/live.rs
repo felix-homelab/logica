@@ -8,6 +8,7 @@
 //! milliseconds, so the device would wait for it most of the time (issue #203).
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -16,6 +17,8 @@ use logica_core::capture::{ChannelInfo, Note};
 use logica_core::store::{CaptureStore, StoreResult};
 use logica_core::{Level, Sample};
 use logica_device::{Block, BlockSink, DeviceError};
+
+use crate::group::JoinedSink;
 
 /// The most bytes of data in flight between a device and the engine: about 80 ms of the packed
 /// test pattern at 100 MS/s on 32 channels (8 bytes an edge), so that an engine that is away for
@@ -56,6 +59,8 @@ pub enum Delivery {
     Gap {
         at: Sample,
         samples: u64,
+        /// The slots of the device that lost them, when several devices go into the capture.
+        slots: Option<Range<usize>>,
     },
 }
 
@@ -260,7 +265,13 @@ impl BlockSink for RelaySink {
     }
 
     fn gap(&mut self, at: Sample, samples: u64) {
-        let _ = self.send(Delivery::Gap { at, samples });
+        let _ = self.send(Delivery::Gap { at, samples, slots: None });
+    }
+}
+
+impl JoinedSink for RelaySink {
+    fn gap_of(&mut self, slots: Range<usize>, at: Sample, samples: u64) {
+        let _ = self.send(Delivery::Gap { at, samples, slots: Some(slots) });
     }
 }
 
@@ -288,11 +299,13 @@ mod tests {
         sink.block(Block::Packed { start: 10, unit_size: 1, data: &[1; 6], bits: &[0, 1] }).unwrap();
         sink.note(Note { level: NoteLevel::Info, message: "n".into() });
         sink.gap(20, 7);
+        sink.gap_of(1..2, 30, 1);
         drop(sink);
         let all: Vec<Delivery> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         assert!(matches!(&all[0], Delivery::Begin { channels, .. } if channels.len() == 2));
-        assert_eq!(all.len(), 7, "the empty edge list is not sent");
-        assert!(matches!(all[6], Delivery::Gap { at: 20, samples: 7 }), "in its turn");
+        assert_eq!(all.len(), 8, "the empty edge list is not sent");
+        assert!(matches!(all[6], Delivery::Gap { at: 20, samples: 7, slots: None }), "in its turn");
+        assert!(matches!(&all[7], Delivery::Gap { slots: Some(of), .. } if *of == (1..2)));
         let mut store = CaptureStore::new(
             &[Level::Low, Level::High],
             Arc::new(logica_core::io::MemFile::new()),
