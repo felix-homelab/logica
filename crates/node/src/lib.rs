@@ -162,6 +162,13 @@ impl LogicaEngine {
         })
     }
 
+    /// Whether a capture runs or waits for its trigger, whoever started it. Never waits for the
+    /// engine.
+    #[napi]
+    pub fn capturing(&self) -> bool {
+        self.shared.is_capturing()
+    }
+
     /// Whether a command is writing a file; [`Self::shutdown`] then takes as long as that does,
     /// and the app is to say so instead of ending the process.
     #[napi]

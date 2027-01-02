@@ -719,6 +719,7 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         warned: Vec::new(),
         limit: None,
         keep: i.keep.clone(),
+        _underway: e.underway.count(),
     };
     if i.keep.is_some() {
         e.rings.insert(id.clone());

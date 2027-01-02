@@ -245,6 +245,8 @@ pub struct Running {
     /// The view the capture was given when it began, or by an undo back to it, as `(from, to)`.
     /// If it still has it when it ends, nobody has set one, and it then shows all that is kept.
     pub(crate) opened: Option<(Sample, Sample)>,
+    /// Counts the capture in [`Engine::underway`] until this is dropped.
+    pub(crate) _underway: crate::end::Counted,
 }
 
 /// The devices back, by id, and how the capture went.
@@ -289,6 +291,7 @@ pub struct Engine {
     next_id: u64,
     /// Set once the program quits ([`Engine::shut_down`]).
     pub(crate) ending: crate::end::Ending,
+    pub(crate) underway: crate::end::Underway,
     /// Captures to keep because it quits.
     pub(crate) quit_ended: Vec<String>,
     /// The ring captures, whose working file is several files.
@@ -380,6 +383,7 @@ impl Engine {
             revision: 0,
             next_id: 1,
             ending: Default::default(),
+            underway: Default::default(),
             quit_ended: Vec::new(),
             rings: BTreeSet::new(),
         }
