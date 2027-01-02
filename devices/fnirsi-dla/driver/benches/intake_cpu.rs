@@ -4,17 +4,21 @@
 //! `cargo bench -p logica-fnirsi-dla --bench intake_cpu` on macOS or Linux; on Windows it builds and
 //! measures nothing.
 //!
-//! For each stream mode of the DLA-32 Plus and four signals it makes the packed stream with the
+//! For each stream mode of the DLA-32 Plus and five signals it makes the packed stream with the
 //! packer's reference and measures what is below. The signals are `quiet`; `moderate`, 8 million
-//! changes a second of one line; `dense`, 9 to 70 million of them; and `steps`, the test board's
-//! loop pattern, where all lines take a new level 8 million times a second.
+//! changes a second of one line; `dense`, 9 to 70 million of them; `steps`, the test board's
+//! loop pattern, where all lines take a new level 8 million times a second; and `random`, where
+//! every line has a new random level at every sample.
 //!
 //! - `unpack`: the framer and decoder alone on one thread, as fast as they go;
 //! - `chain`: the driver's stages on their threads into a sink that counts, given the stream at
 //!   the pace the analyser has, in reads as they come (4,096 bytes on macOS). The time is the
 //!   processor time of all threads, so a wake of a waiting thread is in it, less that of the
 //!   pace alone;
-//! - `store`: the same into a capture store in memory.
+//! - `store`: the same into a capture store in memory;
+//! - `trigger`: looking for a trigger in the store after every delivery (#508), on one thread, as
+//!   fast as it goes. It has a table of its own, in times as fast as the samples come: looking
+//!   alone for each condition, then storing and looking for the slowest of them.
 //!
 //! What it is not: the reads of the link themselves (the operating system's USB and `nusb`), and
 //! the engine around the store (`crates/engine/benches/intake.rs`).
@@ -22,7 +26,7 @@
 //! `LOGICA_BENCH_SECONDS` (default 1) is the signal's length, `LOGICA_BENCH_RUNS` (7) the runs of
 //! each, `LOGICA_BENCH_ONLY` a part of the names to take (`8ch`, `dense`), `LOGICA_BENCH_PIECE`
 //! the bytes of a read (4,096), `LOGICA_BENCH_EVERY_US` how long the reading thread sleeps when no
-//! read is due (20), `LOGICA_BENCH_STAGES` a subset of `unpack,chain,store`.
+//! read is due (20), `LOGICA_BENCH_STAGES` a subset of `unpack,chain,store,trigger`.
 
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -30,8 +34,9 @@ use std::time::{Duration, Instant};
 use logica_core::capture::{ChannelInfo, Note};
 use logica_core::lacap::StoreTarget;
 use logica_core::store::Level;
+use logica_core::trigger::{Condition, Kind, Rule, Search, Step};
 use logica_device::{Block, BlockSink, DeviceError, StoreSink};
-use logica_fnirsi_dla::capture::{Feeder, stages};
+use logica_fnirsi_dla::capture::{Feeder, Intake, stages};
 use logica_fnirsi_dla_protocol::packed::{
     Framer, Item, Sequencer, StartRule, Width, WordEncoder, block_to_bytes,
 };
@@ -55,7 +60,7 @@ const MODES: [Mode; 6] = [
     Mode { name: "16ch 125 MS/s", width: Width::W16, channels: 16, rate: 125e6, times: 1, dense: 18e6 },
     Mode { name: "32ch 50 MS/s", width: Width::W32, channels: 32, rate: 50e6, times: 1, dense: 9e6 },
 ];
-const SIGNALS: [&str; 4] = ["quiet", "moderate", "dense", "steps"];
+const SIGNALS: [&str; 5] = ["quiet", "moderate", "dense", "steps", "random"];
 
 fn number(key: &str, default: f64) -> f64 {
     std::env::var(key).ok().and_then(|text| text.parse().ok()).unwrap_or(default)
@@ -133,6 +138,18 @@ impl Signal for Steps {
     }
 }
 
+/// A new random level of every line each time.
+struct Random {
+    lines: u32,
+    state: u64,
+}
+
+impl Signal for Random {
+    fn at(&mut self, _: u64) -> u32 {
+        next(&mut self.state) as u32 & (u32::MAX >> (32 - self.lines))
+    }
+}
+
 /// `seconds` of a signal as the packer sends it. Also how often the value changed.
 fn stream(mode: &Mode, signal: &str, seconds: f64) -> (Vec<u8>, u64) {
     let mut out = Vec::new();
@@ -147,6 +164,7 @@ fn stream(mode: &Mode, signal: &str, seconds: f64) -> (Vec<u8>, u64) {
         "quiet" => uneven(10e3),
         "moderate" => uneven(8e6),
         "dense" => uneven(mode.dense),
+        "random" => Box::new(Random { lines: bits, state: 7 }),
         _ => Box::new(Steps {
             lines: bits,
             rate: a_second / 1e9,
@@ -268,8 +286,7 @@ fn pace(bytes: &[u8], seconds: f64) -> f64 {
     spent(Whose::Process) - from
 }
 
-/// The processor time of all threads.
-fn chain(mode: &Mode, bytes: &[u8], seconds: f64, sink: &mut dyn BlockSink) -> f64 {
+fn feeder(mode: &Mode) -> Feeder {
     let infos = |index| ChannelInfo {
         index,
         name: format!("CH{index}"),
@@ -278,10 +295,14 @@ fn chain(mode: &Mode, bytes: &[u8], seconds: f64, sink: &mut dyn BlockSink) -> f
         threshold_volts: None,
     };
     let channels = 0..mode.channels;
-    let feeder = Feeder::new(channels.clone().collect(), channels.map(infos).collect(), 1e9, u64::MAX >> 12)
-        .folded(mode.times);
+    Feeder::new(channels.clone().collect(), channels.map(infos).collect(), 1e9, u64::MAX >> 12)
+        .folded(mode.times)
+}
+
+/// The processor time of all threads.
+fn chain(mode: &Mode, bytes: &[u8], seconds: f64, sink: &mut dyn BlockSink) -> f64 {
     let from = spent(Whose::Process);
-    let ((), outcome) = stages::run(mode.width, StartRule::FromZero, feeder, sink, |feed| {
+    let ((), outcome) = stages::run(mode.width, StartRule::FromZero, feeder(mode), sink, |feed| {
         at_its_pace(bytes, seconds, &mut |piece| assert!(feed.push(piece)));
     });
     let took = spent(Whose::Process) - from;
@@ -291,6 +312,115 @@ fn chain(mode: &Mode, bytes: &[u8], seconds: f64, sink: &mut dyn BlockSink) -> f
         println!("{}", outcome.flow);
     }
     took
+}
+
+/// What the trigger waits for: one channel, then all of them.
+const CONDITIONS: [&str; 5] = ["edge", "level", "edge, levels", "levels", "changes"];
+
+/// Each condition as 16 steps of 255 matches, so that hardly any rule completes.
+fn rule(condition: &str, channels: u32) -> Rule {
+    let of = |slot: usize, kind| Condition { slot, kind };
+    let level = |slot: usize| of(slot, if slot.is_multiple_of(2) { Kind::High } else { Kind::Low });
+    let all = 0..channels as usize;
+    let conditions: Vec<Condition> = match condition {
+        "edge" => vec![of(0, Kind::Rising)],
+        "level" => vec![level(0)],
+        "edge, levels" => all.map(|slot| if slot == 0 { of(0, Kind::Rising) } else { level(slot) }).collect(),
+        "levels" => all.map(level).collect(),
+        _ => all.map(|slot| of(slot, Kind::Change)).collect(),
+    };
+    Rule::new(vec![Step::Inputs { conditions, count: 255 }; 16]).unwrap()
+}
+
+/// A block of a delivery, kept so that storing it is measured without making it.
+enum Kept {
+    Bits(usize, u64, Vec<u64>, u64),
+    Edges(usize, Vec<u64>),
+    End(u64),
+}
+
+/// A store that is searched after every delivery, with the processor time of each part.
+struct Looking {
+    sink: StoreSink,
+    rules: Vec<Rule>,
+    searches: Vec<Search>,
+    delivery: Vec<Kept>,
+    storing: f64,
+    looking: Vec<f64>,
+}
+
+impl Looking {
+    fn new(channels: u32) -> Self {
+        let rules: Vec<Rule> = CONDITIONS.iter().map(|condition| rule(condition, channels)).collect();
+        Self {
+            sink: StoreSink::new(StoreTarget::memory()),
+            searches: rules.iter().map(|rule| Search::new(rule.clone(), 0)).collect(),
+            looking: vec![0.0; rules.len()],
+            rules,
+            delivery: Vec::new(),
+            storing: 0.0,
+        }
+    }
+}
+
+impl BlockSink for Looking {
+    fn begin(&mut self, channels: &[ChannelInfo], initial: &[Level], rate: f64) -> Result<(), DeviceError> {
+        self.sink.begin(channels, initial, rate)
+    }
+
+    fn block(&mut self, block: Block<'_>) -> Result<(), DeviceError> {
+        self.delivery.push(match block {
+            Block::Bits { slot, start, words, count } => Kept::Bits(slot, start, words.to_vec(), count),
+            Block::Transitions { slot, edges } => Kept::Edges(slot, edges.to_vec()),
+            Block::Advance { end } => Kept::End(end),
+            Block::Packed { .. } => unreachable!("the feeder gives each channel its own"),
+        });
+        if !matches!(self.delivery.last(), Some(Kept::End(_))) {
+            return Ok(());
+        }
+        let from = spent(Whose::Thread);
+        for kept in &self.delivery {
+            self.sink.block(match kept {
+                Kept::Bits(slot, start, words, count) => {
+                    Block::Bits { slot: *slot, start: *start, words, count: *count }
+                }
+                Kept::Edges(slot, edges) => Block::Transitions { slot: *slot, edges },
+                Kept::End(end) => Block::Advance { end: *end },
+            })?;
+        }
+        self.storing += spent(Whose::Thread) - from;
+        self.delivery.clear();
+        let store = self.sink.store().unwrap();
+        let (mut spare, mut used) = (Vec::with_capacity(300), Vec::with_capacity(300));
+        for ((search, rule), looking) in self.searches.iter_mut().zip(&self.rules).zip(&mut self.looking) {
+            // one that completes starts again at the next sample, with a rule made before
+            spare.resize(300, rule.clone());
+            let from = spent(Whose::Thread);
+            while let Some(at) = search.look(store).unwrap() {
+                let again = Search::new(spare.pop().unwrap_or_else(|| rule.clone()), at + 1);
+                used.push(std::mem::replace(search, again));
+            }
+            *looking += spent(Whose::Thread) - from;
+            used.clear();
+            spare.clear();
+        }
+        Ok(())
+    }
+
+    fn note(&mut self, _: Note) {}
+}
+
+/// The processor time of looking for each condition, and of storing and looking for the slowest.
+fn look(mode: &Mode, bytes: &[u8]) -> Vec<f64> {
+    let mut sink = Looking::new(mode.channels);
+    let mut intake = Intake::new(mode.width, StartRule::FromZero, feeder(mode));
+    // what the framing stage takes at once
+    for piece in bytes.chunks(256 << 10) {
+        intake.push(piece, &mut sink).unwrap();
+    }
+    let slowest = sink.looking.iter().copied().fold(0.0, f64::max);
+    sink.looking.push(sink.storing + slowest);
+    sink.looking
 }
 
 fn load() -> String {
@@ -308,7 +438,7 @@ fn main() {
     let seconds = number("LOGICA_BENCH_SECONDS", 1.0);
     let runs = number("LOGICA_BENCH_RUNS", 7.0).max(1.0) as usize;
     let only = std::env::var("LOGICA_BENCH_ONLY").unwrap_or_default();
-    let stages = std::env::var("LOGICA_BENCH_STAGES").unwrap_or_else(|_| "unpack,chain,store".into());
+    let stages = std::env::var("LOGICA_BENCH_STAGES").unwrap_or_else(|_| "unpack,chain,store,trigger".into());
     println!("load {}; {seconds} s of signal, {runs} runs: median (least to most)", load());
     let mut heads = vec!["Mode, signal", "MB/s", "M changes/s"];
     for (stage, head) in [
@@ -320,7 +450,10 @@ fn main() {
             heads.extend(head);
         }
     }
-    println!("| {} |\n|{}", heads.join(" | "), "---|".repeat(heads.len()));
+    if heads.len() > 3 {
+        println!("| {} |\n|{}", heads.join(" | "), "---|".repeat(heads.len()));
+    }
+    let mut looked = Vec::new();
     for mode in &MODES {
         for signal in SIGNALS {
             let name = format!("{} {signal}", mode.name);
@@ -358,8 +491,30 @@ fn main() {
                 let (median, text) = spread(ran.collect());
                 let _ = write!(row, " {text} | {:.3} |", per(median, bytes.len() as f64));
             }
-            println!("{row}");
+            if heads.len() > 3 {
+                println!("{row}");
+            }
+            if stages.contains("trigger") {
+                let all: Vec<Vec<f64>> = (0..runs).map(|_| look(mode, &bytes)).collect();
+                let mut row = format!("| {name} |");
+                for column in 0..=CONDITIONS.len() {
+                    // in times real time, so the most is the run with the least processor time
+                    let mut times: Vec<f64> = all.iter().map(|run| seconds / run[column]).collect();
+                    times.sort_by(f64::total_cmp);
+                    let show = |x: f64| if x < 10.0 { format!("{x:.1}") } else { format!("{x:.0}") };
+                    let (least, most) = (show(times[0]), show(times[runs - 1]));
+                    let _ = write!(row, " {} ({least} to {most}) |", show(times[runs / 2]));
+                }
+                looked.push(row);
+            }
         }
+    }
+    if !looked.is_empty() {
+        println!(
+            "\nThe trigger, in times real time: looking alone for each condition, then storing and looking"
+        );
+        println!("| Mode, signal | {} | Storing and looking |", CONDITIONS.join(" | "));
+        println!("|{}\n{}", "---|".repeat(CONDITIONS.len() + 2), looked.join("\n"));
     }
     println!("load {}", load());
 }
