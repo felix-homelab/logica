@@ -169,7 +169,8 @@ Logica
     │   ├── [~] Restarts the FPGA once after plugging in, so that the inputs see a signal that
     │   │       begins later (#449): on one device with a trial image, no silent input in 14
     │   │       of 14 cold plug-ins; the package of 0.1.0 in 10 of 10 (2026-12-30). A wire above
-    │   │       about 2 V while plugging in can still leave its input stuck HIGH (#457).
+    │   │       about 2 V while plugging in can still leave its input stuck HIGH (#457); the
+    │   │       design that lets such an input go is under FPGA design.
     │   │       Logica names held inputs and reloads the FPGA on request (engine and MCP;
     │   │       tested without a device)
     │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
@@ -310,6 +311,11 @@ Logica
     │   │       bootloader: 16 inputs, top rates, trigger, ten cold starts. Its build is in
     │   │       the package of 0.1.0. Not run on that model: that package, our bootloader,
     │   │       blocks through the memory (#454)
+    │   ├── [~] Inputs held HIGH let go by the design itself (#449): it pulls its input pins LOW
+    │   │       once, for 1 us, after it has started. On one DLA-32 Plus (2027-01-02), loaded and not
+    │   │       installed, no input held in 240 starts with wires HIGH, let go, open or LOW at
+    │   │       three thresholds; without it, in most starts with a wire HIGH. Not run: from the
+    │   │       flash, with a real plug-in, on a DLA-16 Plus
     │   ├── [~] The capture path
     │   │   ├── [~] Sampling the inputs
     │   │   │   ├── [x] inputs: the 32 inputs at up to 100 MS/s, one sample in a clock; on a

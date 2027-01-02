@@ -13,6 +13,8 @@
 set here [file normalize [file dirname [info script]]]
 
 add_design "$here/rtl/fast_needed_top.v"
+add_design "$here/rtl/input_release.v"
+add_design "$here/rtl/pin_release.v"
 add_design "$here/rtl/fast_design.v"
 add_design "$here/rtl/fast_clocks.v"
 add_design "$here/rtl/fast_inputs.v"
@@ -43,6 +45,7 @@ add_design "$here/../send/rtl/hspi_sender.v"
 add_design "$here/../hear/rtl/hspi_receiver.v"
 add_design "$here/../packer/rtl/packed_encoder.v"
 add_constraint "$here/constraints/fast_memory.fdc"
+add_constraint "$here/constraints/input_release.fdc"
 set_arch -family Logos -device PGL22G -speedgrade -6 -package MBG324
 compile -top_module fast_needed_top
 synthesize -ads
