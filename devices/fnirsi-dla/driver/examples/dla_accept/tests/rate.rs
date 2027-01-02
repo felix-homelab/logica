@@ -268,3 +268,35 @@ fn the_pieces_a_capture_comes_in_make_no_difference() {
         }
     }
 }
+
+/// A shift shows in full only over two windows. One soon before the end has the window the signal ends in
+/// for the second, which is not full; and one soon after the rate is known has bent the rate by the part of it
+/// that the first window showed, which must not make further ones.
+#[test]
+fn a_small_gap_near_either_end_of_what_is_promised_is_found_once() {
+    #[allow(clippy::cast_possible_truncation)]
+    let found = |rate_hz: f64, step_hz: u64, wired, start, at, ns: f64| {
+        let world = bench(rate_hz, step_hz, wired, start);
+        let end = (step_hz * 2_u64).next_multiple_of(20_000);
+        let gone = -(ns * 1e-9 * rate_hz) as i64;
+        let (checker, text) = run(&world, end, &[(at, gone)], |_, _| 0.0);
+        let places = (checker.missing.places, checker.doubled.places);
+        assert_eq!(places, (1, 0), "{rate_hz} {step_hz} {wired:x} {start} {at}:\n{text}");
+    };
+    // a tenth of a second and a little more before the end, which `run` puts at a multiple of 20,000 steps
+    for (rate_hz, step_hz, wired) in [(500e6, 10_000, 0xf), (1e9, 50_000, 3)] {
+        for ms in [100, 120, 140] {
+            let end = (step_hz * 2_u64).next_multiple_of(20_000);
+            found(rate_hz, step_hz, wired, 1, end - step_hz * ms / 1000, 17.0);
+        }
+    }
+    // a fifth of a second into the signal
+    for (rate_hz, step_hz, wired, starts, ns) in
+        [(500e6, 10_000, 0xf, [35, 65], 24.0), (1e9, 50_000, 3, [15, 67], 17.0)]
+    {
+        for start in starts {
+            let at = step_hz / 5 + hash(start) % (step_hz / 100);
+            found(rate_hz, step_hz, wired, start, at, ns);
+        }
+    }
+}

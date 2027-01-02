@@ -295,6 +295,8 @@ pub struct Checker {
     k0: f64,
     t0: f64,
     p: f64,
+    /// `p` before the last window: a shift that falls into that window has bent the rate measured with it.
+    p_before: f64,
     /// The steps the rate was last measured over.
     rate_over: f64,
     /// Whether that was from a place of enough edges ([`PLACE_EDGES`]).
@@ -384,6 +386,7 @@ impl Checker {
             k0: 0.0,
             t0: 0.0,
             p: nominal,
+            p_before: nominal,
             rate_over: 0.0,
             rate_sure: false,
             anchors: VecDeque::new(),
@@ -571,6 +574,32 @@ impl Checker {
         self.sure_from = k + (2.0 / CLOCKS_BEAT / self.nominal) as u64;
     }
 
+    /// Looks for a shift smaller than the tolerance: every edge is still in place, but not their mean. A
+    /// window it falls into shows a part of it, and the next one the rest. Both the place and the window,
+    /// of `steps` steps with `enough_edges`, must be means over the rounding's rounds. Names the shift and
+    /// starts over from where the edges are now.
+    fn jumped(&mut self, steps: u64, enough_edges: bool) -> bool {
+        let off = self.sum_off / self.summed as f64;
+        let known = self.confirmed
+            && self.rate_over >= self.pattern.step_hz as f64 / 10.0
+            && self.rate_sure
+            && enough_edges
+            && self.window_from >= self.sure_from
+            && steps as f64 * self.nominal * CLOCKS_BEAT >= 2.0;
+        if self.round.is_empty() || !known {
+            return false;
+        }
+        let shift = off + std::mem::replace(&mut self.off_before, off);
+        if shift.abs() <= (JUMP_NS * 1e-9 * self.rate_hz).max(JUMP_SAMPLES) {
+            return false;
+        }
+        let at = self.time(self.k) + off;
+        self.shifted(at, shift);
+        self.p = self.p_before;
+        self.anchor(self.k, at);
+        true
+    }
+
     /// Moves the anchor to the middle of the window's edges, and measures the rate against an
     /// anchor several windows back.
     fn fit(&mut self) {
@@ -578,27 +607,12 @@ impl Checker {
             return;
         }
         let k = self.sum_k / self.summed as f64;
-        // a shift smaller than the tolerance: every edge is still in place, but not their mean. A window it
-        // falls into shows a part of it, and the next one the rest. Both the place and the window must be
-        // means over the rounding's rounds
-        let off = self.sum_off / self.summed as f64;
-        let enough = self.pattern.step_hz as f64 / 10.0;
-        let known = self.confirmed
-            && self.rate_over >= enough
-            && self.rate_sure
-            && self.summed * 4 >= self.window
-            && self.window_from >= self.sure_from
-            && self.window as f64 * self.nominal * CLOCKS_BEAT >= 2.0;
-        if !self.round.is_empty() && known {
-            let shift = off + std::mem::replace(&mut self.off_before, off);
-            if shift.abs() > (JUMP_NS * 1e-9 * self.rate_hz).max(JUMP_SAMPLES) {
-                let at = self.time(self.k) + off;
-                self.shifted(at, shift);
-                self.anchor(self.k, at);
-                return;
-            }
+        if self.jumped(self.window, self.summed * 4 >= self.window) {
+            return;
         }
+        let enough = self.pattern.step_hz as f64 / 10.0;
         let t = self.time(0) + k * self.p + self.sum_off / self.summed as f64;
+        self.p_before = self.p;
         if let Some(&(old_k, old_t, old_edges)) = self.anchors.front()
             // a short stretch does not undo what a long one said, nor a place of a few edges one of many
             && (old_edges >= PLACE_EDGES || !self.rate_sure)
@@ -1192,6 +1206,11 @@ impl Checker {
     /// Judges what is left and sums up. `reported` is what the analyser said it dropped.
     pub fn finish(&mut self, reported: Reported) -> Verdict {
         self.judge(0);
+        // the window the signal ends in is not full: what it shows of a shift would otherwise go unsaid
+        if self.summed > 0 {
+            let enough = self.summed as f64 >= PLACE_EDGES;
+            self.jumped(self.k - self.window_from, enough);
+        }
         if let Some(silence) = self.silence.take() {
             if silence.due >= HELD_AT_LEAST {
                 self.pending.hold(&silence);
