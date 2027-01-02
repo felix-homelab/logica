@@ -91,6 +91,8 @@ module stream_tb;
     assign mcu_data = mcu_drive ? mcu_out : 32'bz;
 
     integer frames = 0;
+    // what the design's count has over `frames`: set near its end before the first credit
+    reg [24:0] count_base = 25'd0;
     integer out;
 
     task fail(input [8*90-1:0] why);
@@ -152,7 +154,10 @@ module stream_tb;
             if (count != WORDS + 2) fail("the frame does not have a header, 256 payload words and a CRC");
             if (words[0][31:30] !== 2'b00) fail("the two top bits of the header are not 0");
             if (words[0][29:26] !== frames[3:0]) fail("the header's number is not the count of frames so far");
-            if (words[0][25:0] !== frames[25:0]) fail("the header's free bits are not the frame's count");
+            // bit 25 says a design sent it (no command of the MCU's has it); the count below it may
+            // begin at count_base, to go round inside a run
+            if (words[0][25] !== 1'b1) fail("a frame of the design's could read as a command");
+            if (words[0][24:0] !== (frames[24:0] + count_base)) fail("the header's free bits are not the frame's count");
             crc = 32'hFFFF_FFFF;
             for (word = 0; word < WORDS + 1; word = word + 1) crc_word(words[word]);
             if (words[WORDS + 1] !== ~crc) fail("the CRC is wrong");
@@ -281,6 +286,7 @@ module stream_tb;
             out = $fopen("early.hex", "w");
             for (gap = 0; gap < 40; gap = gap + 1) begin
                 frames = 0;
+                count_base = 25'd0;
                 mcu_send(26'd1, 32'd4, 32'd0, 2, 1'b0);
                 repeat (gap) @(negedge mclk);
                 credit = ~credit;
@@ -294,6 +300,7 @@ module stream_tb;
             end
             for (gap = 0; gap < 2; gap = gap + 1) begin
                 frames = 0;
+                count_base = 25'd0;
                 mcu_send(26'd1, 32'h0100_0005, 32'h0000_0123, 2, 1'b0);
                 if (gap == 1) credit = ~credit;
                 mcu_send(26'd1, 32'h0200_0003, 32'h0000_0456, 2, 1'b0);
@@ -332,6 +339,10 @@ module stream_tb;
         repeat (START) @(negedge clk);
         if (request || frames != 0) fail("a frame came before a credit");
         if (red_seen) fail("samples were dropped before sampling started");
+        // the count goes round after 16 frames: every frame before and after must still be
+        // marked as the design's
+        dut.core.frames = 25'h1FF_FFF0;
+        count_base = 25'h1FF_FFF0;
 
         // fast: 40 credits, one every 50 clocks, so frames are owed and go as blocks fill
         for (round = 0; round < 40; round = round + 1) begin
@@ -373,6 +384,7 @@ module stream_tb;
         mcu_send(26'd1, 32'h0200_0004, 32'h0000_0111, 2, 1'b0);   // 8 channels
         credit = ~credit;
         frames = 0;
+        count_base = 25'd0;
         wait_frames(1, 200000);
         if (dut.core.setting !== 32'h0000_0111) fail("the first start's word for the top did not arrive");
         repeat (3) begin
@@ -396,6 +408,7 @@ module stream_tb;
         $fclose(out);
         out = $fopen(path, "w");
         frames = 0;
+        count_base = 25'd0;
         repeat (3000) @(negedge clk);
         if (!dut.core.setting_given || dut.core.setting !== 32'h0000_0ABC) fail("the start's word for the top did not arrive");
         if (dut.core.divide !== 16'd5) fail("the start's rate did not arrive");
@@ -438,6 +451,7 @@ module stream_tb;
         if (!$value$plusargs("blocks4=%s", path)) path = "blocks4.hex";
         out = $fopen(path, "w");
         frames = 0;
+        count_base = 25'd0;
         extra[2] = 32'h0000_0FFF;
         extra[3] = 32'h0000_0C00;
         extra[4] = 32'd0;
@@ -482,6 +496,7 @@ module stream_tb;
         if (!$value$plusargs("blocks5=%s", path)) path = "blocks5.hex";
         out = $fopen(path, "w");
         frames = 0;
+        count_base = 25'd0;
         extra[2] = 32'h0000_0400;
         extra[3] = 32'd0;
         extra[4] = 32'h0000_0400;

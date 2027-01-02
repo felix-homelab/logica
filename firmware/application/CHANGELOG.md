@@ -9,6 +9,11 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 ## [Unreleased]
 
+### Fixed
+
+- A frame of samples that arrives while the MCU sends a setting can no longer make the FPGA read
+  that setting as a start or a stop. It was never seen on a device. (#492)
+
 ## [0.1.1] - 2027-01-01
 
 For the DLA-32 Plus and the DLA-16 Plus. The microcontroller's firmware changes; the FPGA design is
