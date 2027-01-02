@@ -28,6 +28,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- A capture started by a command, as an agent does, opens showing all of it instead of an empty
+  view, and a short capture from the Capture button no longer ends showing only its first part or
+  nothing. A view that was moved while capturing stays. (#522)
 - Quitting Logica, also by closing its window or shutting the computer down, now stops running
   captures, switches outputs off and closes the analysers before it ends, within a few seconds.
   Before, the analyser went on capturing and the capture was lost; now it is under Recent at the
