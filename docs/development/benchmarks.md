@@ -78,7 +78,9 @@ the limit; the store's thread was next.
 **What is left.** On this loaded computer 4 channels at 1 GS/s and 8 at 500 MS/s are at 1.1 to 1.4
 times real time for a busy signal or noise. The decoding thread and the store's thread are still
 the two long ones; the store could take its channels beside each other. Not measured: the reads of
-the link themselves, and a run against the analyser.
+the link themselves, and a run of this change against the analyser. The first device run of these
+rates (2027-01-02, without this change) found the same limit: at 4 channels with 133 M changes/s
+(275 MB/s) the decoding took one core fully, whole at a load of 3 and with losses after 8 s at 6.
 
 ## The live intake of the packed stream (December 2026)
 
