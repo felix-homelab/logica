@@ -297,6 +297,8 @@ pub struct Engine {
     pub(crate) quit_ended: Vec<String>,
     /// The ring captures, whose working file is several files.
     pub(crate) rings: BTreeSet<String>,
+    /// The captures whose working file this engine made and removes when they close.
+    pub(crate) working: BTreeSet<String>,
 }
 
 /// What begins the technical part of why a capture failed, which comes last, for reports.
@@ -387,6 +389,7 @@ impl Engine {
             underway: Default::default(),
             quit_ended: Vec::new(),
             rings: BTreeSet::new(),
+            working: BTreeSet::new(),
         }
     }
 
@@ -1213,6 +1216,7 @@ impl Engine {
         if !r.begun {
             let why =
                 r.failed.clone().or(result.err()).unwrap_or_else(|| "The device delivered no data.".into());
+            crate::cmd::files::remove_working(self, &r.capture);
             self.capture_failed(&r.capture, &why);
             self.changed();
             return Some(why);
