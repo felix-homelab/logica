@@ -255,7 +255,9 @@ carry one version of their own (ADR 0022), 0.1.0 at the first release.
 
 The bitstream in the firmware package is built from source by the maintainer's build server and
 ships as a release file; it is never committed (ADR 0019). The DLA firmware release workflow runs
-this script ([below](#dla-firmware-releases)); by hand it is:
+this script ([below](#dla-firmware-releases)); by hand it is the maintainer's release path, not
+one for trials: it builds in the release project. Trial builds and simulations go into
+`felix-homelab/logica`. The command is:
 
 ```sh
 node scripts/gateware-build.mjs --commit <40 hex digits> --out target/dla-release
