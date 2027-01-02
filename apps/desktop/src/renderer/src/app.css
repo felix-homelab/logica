@@ -303,7 +303,10 @@ button.wave__tag { cursor: pointer; pointer-events: auto; }
 .form .lg-choice__option { flex: 1; text-align: center; padding: 4px var(--space-2); }
 .form__pair { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: var(--space-2); align-items: center; }
 .chips { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
-.chips .lg-chip { min-width: 0; padding: 0; }
+.chips .lg-chip { position: relative; min-width: 0; padding: 0; }
+/* a shape beside the number, not a colour alone; out of the flow, so that the chip keeps its size */
+.held-mark { display: inline-block; width: 0; height: 0; border-top: 8px solid var(--warn); border-left: 8px solid transparent; }
+.held-mark--corner { position: absolute; top: 0; right: 0; }
 .steps { display: flex; flex-direction: column; gap: var(--space-2); }
 .step { display: flex; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-2); background: var(--bg-2); }
 .step__n { flex: none; width: 18px; height: 18px; margin-top: 5px; border-radius: 50%; background: var(--bg-3); color: var(--text-2); font: 600 var(--size-0)/18px var(--font-ui); text-align: center; }

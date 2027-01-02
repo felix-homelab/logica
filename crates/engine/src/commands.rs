@@ -115,6 +115,18 @@ pub const COMMANDS: &[CommandSpec] = &[
         false,
         "Hardware actions cannot be undone.",
     ),
+    hardware(
+        "device.checkInputs",
+        "Look which inputs the analyser holds HIGH whatever is on their wires (about 0.1 s); also done on connecting and after a capture with an input HIGH throughout.",
+        false,
+        "Hardware actions cannot be undone.",
+    ),
+    hardware(
+        "device.reload",
+        "Load the analyser's FPGA design anew (about 3 s) to free held inputs, whose wires have to be off or LOW meanwhile; switches every output off, then looks again.",
+        false,
+        "Hardware actions cannot be undone.",
+    ),
     output(
         "output.set",
         "Set a hardware output's state; off by default and only the person in the app may switch one on.",
