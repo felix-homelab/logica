@@ -35,6 +35,10 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   saved, and the next start removes what a crash left. Before, they could take gigabytes until a
   later capture got the same number. A file with a saved capture in it stays, and a new capture no
   longer overwrites it. (#543)
+- Saving a capture, or exporting values, onto a file that an open capture still reads its data from
+  is refused, with what to do instead. Before, it could destroy that capture: for example when a
+  `.lacap` was opened, saved as another file and then saved under its first name again, or was open
+  in two tabs. (#540)
 - Closing a capture frees the disk space of its working file at once. Before, the file stayed until a
   later start of Logica, which for a long capture could be many gigabytes. A file you saved or
   opened is never removed. (#534)
