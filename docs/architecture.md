@@ -36,7 +36,7 @@ reachable only from the window (ADR 0001). The engine is Rust; the window is Ele
 
 | Process | Runs | Why there |
 |---|---|---|
-| **Main** (Electron) | Windows, menus, native dialogs, file associations, auto-update, the lock file | Electron requires it; kept thin so the window never stalls behind engine work |
+| **Main** (Electron) | Windows, menus, native dialogs, file associations, auto-update, the lock file, keeping the computer awake | Electron requires it; kept thin so the window never stalls behind engine work |
 | **Engine** (Electron `utilityProcess`) | A thin Node host that loads the Rust engine as a Node-API module (`crates/node`). The engine runs its own threads: devices, file I/O, the MCP HTTP server | Off the main thread; can crash and restart without taking the window down |
 | **Renderer** | React UI, waveform drawing | Sandboxed, context isolation, no Node. Reaches the engine only through the command API from the preload |
 | **`logica`** (standalone Rust binary) | `logica mcp`: a stdio-to-HTTP MCP relay to the app, or a headless engine. `logica open`: hands a file to the app. Other subcommands: the engine in-process | Agents over stdio, CI, file conversion; needs no Node |
@@ -45,6 +45,26 @@ In the Node-API module, commands run on libuv's worker threads and resolve a Pro
 the host by long poll (`nextEvents`), so the engine's threads never call into JavaScript. The
 window and the engine process talk over a `MessagePort`, so command traffic does not pass through
 the main process.
+
+### Staying awake
+
+While a capture runs or waits for its trigger, whoever started it and however many there are, the
+app keeps the computer from going to sleep by itself (#518): a computer that sleeps takes in no
+data, and a trigger that fires then is lost. The screen may turn off. It does so on battery too,
+so a trigger that is left waiting on a laptop uses up its battery.
+
+The engine counts the captures under way (`Underway`) where that can be asked without its lock,
+which a command that waits for a capture holds. A capture is counted from the start of its device
+until it is over, however it ends: complete, stopped, closed, failed or its analyser unplugged.
+The engine process looks four times a second and tells main (a message of its own, not a
+command), and main holds Electron's `powerSaveBlocker` (`prevent-app-suspension`) while the answer
+is yes. Main releases it too when the engine process ends, for whatever reason. The window says
+"Keeping the computer awake" meanwhile.
+
+It does not stop a sleep that somebody asks for: closing a laptop's lid, choosing Sleep, shutting
+down, or a battery that runs out. On Linux it needs a desktop that takes such a request. The
+engine without a window (`logica mcp --headless`, the other `logica` subcommands) does not keep
+the computer awake.
 
 ### Quitting
 
@@ -140,7 +160,8 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
 ```
 crates/
   core/        logica-core: data model, chunked capture store, level of detail, the .lacap
-               container, measurements, value series and scaling of virtual analog channels.
+               container, measurements, the trigger search, value series and scaling of virtual
+               analog channels.
                No I/O of its own; builds for WebAssembly.
   protocols/   logica-protocols: bus grouping, detectors, streaming decoders, stacked decoders,
                custom protocols, virtual analog sources and ADC presets, queries, the byte
@@ -295,12 +316,34 @@ is offset 0, and every chunk can be read on its own.
 - Reading: level at a sample; a level cursor (amortised O(1) for increasing positions); edges in a
   range; an incremental edge stream; merged **edge batches** for decoders (sample, channel slot and
   new level per edge, plus `end`: every edge before `end` has been delivered; a batch never splits
-  the edges of one sample; edges at the same sample come in slot order); and windows of absolute
-  edge positions for measurement and detection.
+  the edges of one sample; edges at the same sample come in slot order); windows of absolute
+  edge positions for measurement and detection; and **words** of 64 samples of a channel with the
+  level before them and the sample up to which nothing changes, for a search that compares many
+  samples at once and passes over the rest.
 - Writing: transition lists, per-channel bit blocks and packed samples, each continuing exactly
   where the channel's data ends. Data at sample 0 defines the initial level. Readers see every
   sample written on all channels, including the chunk still being written, so a live view is never
   a whole chunk behind.
+
+### The trigger (#508)
+
+`core::trigger` looks for a trigger in the store while the samples come in, for a capture whose
+trigger Logica looks for instead of the analyser. The engine does not use it yet.
+
+A rule is 1 to 16 steps. One meaning holds for every analyser:
+
+- A sample matches a step when all its conditions (low, high, rising, falling, change) hold on it.
+  An edge compares with the sample before, so the capture's first sample has none.
+- A step with an edge counts every sample that matches. A step of low and high only counts each
+  time it becomes true, and at once if it is true at the first sample it looks at.
+- A step is complete when it has counted to its count (1 to 255), and the next one looks from the
+  sample after. The sample that completes the last step is the trigger.
+
+A search goes through the store once, in as many looks as the samples take to come, and says from
+which sample on nothing may be dropped yet. It finds the first trigger from a given sample on; the
+next one is another search from the sample after. A stretch of lost samples holds its levels, so
+nothing fires in it, and a change during it is an edge on the first sample after it. If the store
+dropped samples before they were looked at, the search fails instead of passing over them.
 
 ### Level of detail
 
