@@ -41,7 +41,7 @@ pub const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "list_devices",
         title: "List devices",
-        description: "Connected and available logic analysers: driver, model, whether connected or capturing, who holds the lease, channels, rates and modes.",
+        description: "Connected and available logic analysers: driver, model, whether connected or capturing, who holds the lease, channels, rates and modes, and `heldInputs`: inputs the analyser holds HIGH whatever is on their wires (a signal there is not to be believed).",
         read_only: true,
         kind: Kind::Command("device.list"),
         hide: &[],
@@ -49,9 +49,14 @@ pub const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "device",
         title: "Connect or disconnect a device",
-        description: "action \"connect\" opens a device, takes its lease and returns its capabilities; \"disconnect\" closes it.",
+        description: "action \"connect\" opens a device, takes its lease and returns its capabilities; \"disconnect\" closes it. For a DLA with Logica's firmware: \"check_inputs\" says which inputs are held HIGH; \"reload\" loads its FPGA anew (about 3 s) to free them, which works only with their wires off or LOW, and switches every output off.",
         read_only: false,
-        kind: Kind::Actions(&[("connect", "device.connect"), ("disconnect", "device.disconnect")]),
+        kind: Kind::Actions(&[
+            ("connect", "device.connect"),
+            ("disconnect", "device.disconnect"),
+            ("check_inputs", "device.checkInputs"),
+            ("reload", "device.reload"),
+        ]),
         hide: &[],
     },
     ToolDef {

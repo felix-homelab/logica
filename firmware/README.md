@@ -42,8 +42,8 @@ by the firmware and the host driver alike.
   goes back to the bootloader when asked. Its logic is tested on the computer, and **it runs on
   one DLA-32 Plus since 2026-12-14** ([what that showed](application/README.md#on-a-device)). It
   captures there with our capture design, which it starts from the analyser's flash; the two are
-  released together as DLA firmware 0.1.0
-  ([what ran](application/README.md#the-package-of-010-on-a-device)).
+  released together as DLA firmware, the newest being 0.1.1 ([changelog](application/CHANGELOG.md);
+  [what ran with 0.1.0](application/README.md#the-package-of-010-on-a-device)).
 - **USB 3 is written by us, in Rust** (the maintainer's decision, 2026-12-13). The open
   project gets it from the HydraUSB3 library (`wch-ch56x-lib`); ours does not use that
   library. It runs on a device since 2026-12-14

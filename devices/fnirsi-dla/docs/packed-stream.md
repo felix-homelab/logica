@@ -468,7 +468,10 @@ counts only with that nonce as both the table's and the start's, so that one fro
 does not say how far it got. The conditions name inputs, so inputs that are not captured and folded
 captures can trigger where tag 9 says so. It reads the stream with `StartRule::BeforeTrigger` and
 the report's 250 words, and **keeps the last 32 samples** before the trigger's (sample times, also
-folded; fewer in a capture of 32 samples or less), so the trigger is at sample 32. A continuous
+folded; fewer in a capture of 32 samples or less), so the trigger is at sample 32. A design that
+fires before 250 words have come sends fewer words, and the trigger's sample, the first of the block
+with flag bit 5, then has a smaller index: a capture that would begin behind it begins with it
+instead, so it always holds the sample that met the condition (#491). A continuous
 level, a count outside 1 to the report's most and two different conditions on one input are refused.
 When a capture ends without the trigger, the driver asks once more and says which level was waited
 for. The trigger position is not used in a Stream.

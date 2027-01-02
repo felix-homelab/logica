@@ -132,7 +132,21 @@ pub(crate) fn no_answer() -> DeviceError {
 
 /// How much of a stream came; one that runs until it is stopped has no whole.
 fn so_much(got: usize, total: usize) -> String {
-    if total == usize::MAX { format!("{got} bytes") } else { format!("{got} of {total} bytes") }
+    let (got, of) = (grouped(got), total);
+    if of == usize::MAX { format!("{got} bytes") } else { format!("{got} of {} bytes", grouped(of)) }
+}
+
+/// A count with its thousands apart, as 2,367,488.
+fn grouped(count: usize) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+    for (n, digit) in digits.chars().enumerate() {
+        if n > 0 && (digits.len() - n).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// The link over a `logica_device` transport: commands on bulk `0x02`, replies on bulk `0x82`.
@@ -335,7 +349,12 @@ impl<T: Transport> UsbLink<T> {
                 Some(failed) if failed != endpoint => "A command beside the stream failed",
                 _ => "The stream failed",
             };
-            DeviceError::new(format!("{what} after {}. {error}", so_much(got, total)))
+            // one sentence, so that it reads as the detail of a plainer one
+            let error = error.to_string();
+            let error = error.trim_end().trim_end_matches('.');
+            let error =
+                error.strip_prefix("The ").map_or_else(|| error.to_string(), |rest| format!("the {rest}"));
+            DeviceError::new(format!("{what} after {} ({error}).", so_much(got, total)))
         };
         // for how long nothing has come and nothing was sent
         let mut silent = Duration::ZERO;

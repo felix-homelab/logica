@@ -3,8 +3,8 @@
 //!
 //! 1. the thread that reads the link copies each piece it gets into the first queue;
 //! 2. `framing`: cuts the bytes into blocks and checks each block's checksum ([`Framer`]);
-//! 3. `decoding`: decodes the blocks into runs, in order ([`Sequencer`]); the samples of a plain
-//!    block stay as they are;
+//! 3. `decoding`: decodes the blocks into runs, in order ([`Sequencer`]); the samples of a busy
+//!    block (plain, or dense changes) become words instead ([`Sequencer::frame_words`]);
 //! 4. `feeding`: turns runs and samples into each channel's edges or bits and hands them to the
 //!    engine's sink ([`Feeder`]).
 //!
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use logica_device::{BlockSink, DeviceError};
 use logica_fnirsi_dla_protocol::packed::{
-    Frame, Framer, Item, PackedError, ReadError, Sequencer, StartRule, Taken, Width, plain_words,
+    Ahead, Frame, Framer, Item, PackedError, ReadError, Sequencer, StartRule, Taken, Width, holds_changes,
 };
 
 use super::flow::{Flow, Kinds, LinkFlow, QueueFlow};
@@ -241,14 +241,14 @@ enum Event {
 enum Held {
     /// The next so many runs of the piece.
     Runs(usize),
-    /// The next so many words of the piece: a plain block.
+    /// The next so many words of the piece: a plain block or a dense block of changes.
     Words(usize),
 }
 
 #[derive(Default)]
 struct Decoded {
     runs: Vec<(u32, u32)>,
-    /// The samples of plain blocks as they came.
+    /// The samples of busy blocks, as a plain block holds them.
     words: Vec<u32>,
     events: Vec<Event>,
     /// The pieces it came from.
@@ -500,10 +500,58 @@ fn framing(shared: &Shared) {
     shared.frames.close();
 }
 
-/// Stage 2: blocks to runs, but for plain blocks, which stay as they are.
-fn decoding(shared: &Shared, sequencer: Sequencer) {
+/// Blocks of changes in a batch from which half of them are read on a thread of their own: a busy
+/// stream's, whose reading takes more of a core than it has. Fewer are not worth a thread.
+const SPLIT_AT: usize = 64;
+/// Blocks read ahead at once at most (each takes 8 KiB when read).
+const AHEAD_AT_ONCE: usize = 512;
+
+/// Reads the blocks of changes among `frames` into `ahead`, one place for each frame, in two
+/// halves beside each other, or one after the other when no thread can be started. False when there
+/// are too few to split, and nothing is read.
+fn read_ahead(frames: &[Frame], width: Width, ahead: &mut Vec<Ahead>) -> bool {
+    let thread = std::thread::Builder::new().name("dla-reading".to_string());
+    read_ahead_on(thread, frames, width, ahead)
+}
+
+/// [`read_ahead`] with the thread that takes the second half.
+fn read_ahead_on(
+    thread: std::thread::Builder,
+    frames: &[Frame],
+    width: Width,
+    ahead: &mut Vec<Ahead>,
+) -> bool {
+    let changes = |frame: &Frame| matches!(frame, Frame::Block(block) if holds_changes(block));
+    if frames.iter().filter(|frame| changes(frame)).count() < SPLIT_AT {
+        return false;
+    }
+    ahead.resize_with(ahead.len().max(frames.len()), Ahead::new);
+    let read = |frames: &[Frame], ahead: &mut [Ahead]| {
+        for (frame, ahead) in frames.iter().zip(ahead) {
+            if let Frame::Block(block) = frame
+                && holds_changes(block)
+            {
+                ahead.read(block, width);
+            }
+        }
+    };
+    let half = frames.len() / 2;
+    let (first, second) = ahead.split_at_mut(half);
+    let beside = std::thread::scope(|scope| {
+        let beside = thread.spawn_scoped(scope, || read(&frames[half..], second)).is_ok();
+        read(&frames[..half], first);
+        beside
+    });
+    if !beside {
+        read(&frames[half..], &mut ahead[half..]);
+    }
+    true
+}
+
+/// Stage 2: blocks to runs, but for busy blocks, whose samples go on as words.
+fn decoding(shared: &Shared, mut sequencer: Sequencer) {
     let _ends = Ends(shared);
-    let mut sequencer = sequencer.leaving_plain();
+    let mut ahead = Vec::new();
     while let Some((mut frames, pieces)) = shared.frames.pop() {
         {
             let mut kinds = shared.kinds.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -520,31 +568,45 @@ fn decoding(shared: &Shared, sequencer: Sequencer) {
         decoded.pieces = pieces;
         let mut taken_runs = 0;
         let mut failed = None;
-        for frame in frames.drain(..) {
-            let plain = if let Frame::Block(block) = &frame { plain_words(block) } else { None };
-            let result = sequencer.frame(&frame, &mut |item| match item {
+        let mut read = false;
+        for (number, frame) in frames.iter().enumerate() {
+            let at = number % AHEAD_AT_ONCE;
+            if at == 0 {
+                let part = &frames[number..frames.len().min(number + AHEAD_AT_ONCE)];
+                read = read_ahead(part, sequencer.width(), &mut ahead);
+            }
+            let read = match frame {
+                Frame::Block(block) if read && holds_changes(block) => Some(&ahead[at]),
+                _ => None,
+            };
+            let (words, mut block) = (decoded.words.len(), None);
+            let result = sequencer.frame_ahead(frame, read, &mut decoded.words, &mut |item| match item {
                 Item::Run(run) => {
                     // a run's count is one more than the token says, at most 2^32
                     #[allow(clippy::cast_possible_truncation)]
                     decoded.runs.push((run.value, (run.count - 1) as u32));
                 }
-                Item::Block(taken) if let Some(words) = plain => {
-                    decoded.words.extend_from_slice(words);
-                    decoded.events.push(Event::Block { taken, held: Held::Words(words.len()) });
-                }
-                Item::Block(taken) => {
-                    let runs = decoded.runs.len() - taken_runs;
-                    taken_runs = decoded.runs.len();
-                    decoded.events.push(Event::Block { taken, held: Held::Runs(runs) });
-                }
+                Item::Block(taken) => block = Some(taken),
                 Item::Skipped { bytes } => decoded.events.push(Event::Skipped { bytes }),
                 Item::Refused(error) => decoded.events.push(Event::Refused(error)),
             });
+            // the block comes after what was passed over before it
+            if let Some(taken) = block {
+                let held = if decoded.words.len() > words {
+                    Held::Words(decoded.words.len() - words)
+                } else {
+                    let runs = decoded.runs.len() - taken_runs;
+                    taken_runs = decoded.runs.len();
+                    Held::Runs(runs)
+                };
+                decoded.events.push(Event::Block { taken, held });
+            }
             if let Err(error) = result {
                 failed = Some(error);
                 break;
             }
         }
+        frames.clear();
         shared.spare_frames.give(frames);
         if let Some(error) = failed {
             decoded.events.push(Event::Failed(error));
@@ -575,6 +637,9 @@ fn feeding(shared: &Shared, width: Width, feeder: &mut Feeder, fired: &mut bool,
             match event {
                 Event::Block { taken, held } => {
                     let goes = failed.is_none() && !feeder.done();
+                    if taken.trigger && !*fired {
+                        feeder.trigger_block(taken.first);
+                    }
                     let fed = match held {
                         Held::Runs(count) => {
                             let of_block;
@@ -759,6 +824,45 @@ mod tests {
             assert!(queue.push(1, 4));
         };
         assert_eq!(many(&queue, 10, Duration::ZERO, comes), (true, vec![1]));
+    }
+
+    #[test]
+    fn a_thread_that_cannot_start_leaves_the_reading_to_this_one() {
+        use logica_fnirsi_dla_protocol::packed::{ChangesEncoder, block_to_bytes};
+        let mut encoder = ChangesEncoder::new(Width::W32, 1 << 17);
+        let mut bytes = Vec::new();
+        let mut out = |block: &_| bytes.extend_from_slice(&block_to_bytes(block));
+        for word in 0..1_000_000u32 {
+            encoder.push(word / 3, u64::from(word), &mut out);
+        }
+        encoder.finish(&mut out);
+        let mut frames = Vec::new();
+        Framer::with_checksum(crc32fast::hash).push(&bytes, &mut |frame| frames.push(frame));
+        let changes = |frame: &&Frame| matches!(frame, Frame::Block(block) if holds_changes(block));
+        assert_eq!(frames.iter().filter(changes).count(), frames.len(), "every block holds changes");
+        assert!(frames.len() >= SPLIT_AT, "{} blocks are not split", frames.len());
+
+        // a stack no computer has room for
+        let none = || std::thread::Builder::new().stack_size(1 << (usize::BITS - 4));
+        assert!(none().spawn(|| ()).is_err());
+        let samples = |thread| {
+            let mut ahead = Vec::new();
+            assert!(read_ahead_on(thread, &frames, Width::W32, &mut ahead));
+            let mut sequencer = Sequencer::with_start(Width::W32, StartRule::FromZero).reading_changes(true);
+            let (mut words, mut runs) = (Vec::new(), Vec::new());
+            for (frame, ahead) in frames.iter().zip(&ahead) {
+                let mut keep = |item| {
+                    if let Item::Run(run) = item {
+                        runs.push((run.value, run.count));
+                    }
+                };
+                sequencer.frame_ahead(frame, Some(ahead), &mut words, &mut keep).unwrap();
+            }
+            (words, runs)
+        };
+        let (beside, alone) = (samples(std::thread::Builder::new()), samples(none()));
+        assert!(!beside.0.is_empty() || !beside.1.is_empty());
+        assert_eq!(beside, alone);
     }
 
     struct Nowhere;

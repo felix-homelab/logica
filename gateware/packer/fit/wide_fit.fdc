@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The two clocks and four pins for wide_fit_top, for Pango Design Suite. The pins are only there so
+# that the design can be placed. Nothing is loaded.
+#
+# The periods asked for are the fast design's: 8 ns for the words, 10 ns for the memory's logic. The two
+# clocks have nothing to do with each other, as there.
+
+create_clock -name {clk} [get_ports {clk}] -period {8} -waveform {0 4}
+create_clock -name {clk_out} [get_ports {clk_out}] -period {10} -waveform {0 5}
+set_clock_groups -name {apart} -asynchronous -group [get_clocks {clk}] -group [get_clocks {clk_out}]
+
+define_attribute {n:clk} {PAP_CLOCK_DEDICATED_ROUTE} {FALSE}
+define_attribute {p:clk} {PAP_IO_DIRECTION} {INPUT}
+define_attribute {p:clk} {PAP_IO_LOC} {B15}
+define_attribute {p:clk} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:clk} {PAP_IO_STANDARD} {LVCMOS33}
+
+define_attribute {n:clk_out} {PAP_CLOCK_DEDICATED_ROUTE} {FALSE}
+define_attribute {p:clk_out} {PAP_IO_DIRECTION} {INPUT}
+define_attribute {p:clk_out} {PAP_IO_LOC} {D13}
+define_attribute {p:clk_out} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:clk_out} {PAP_IO_STANDARD} {LVCMOS33}
+
+define_attribute {p:serial_in} {PAP_IO_DIRECTION} {INPUT}
+define_attribute {p:serial_in} {PAP_IO_LOC} {C6}
+define_attribute {p:serial_in} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:serial_in} {PAP_IO_STANDARD} {LVCMOS33}
+
+define_attribute {p:serial_out} {PAP_IO_DIRECTION} {OUTPUT}
+define_attribute {p:serial_out} {PAP_IO_LOC} {C2}
+define_attribute {p:serial_out} {PAP_IO_VCCIO} {3.3}
+define_attribute {p:serial_out} {PAP_IO_STANDARD} {LVCMOS33}
+define_attribute {p:serial_out} {PAP_IO_DRIVE} {4}
+define_attribute {p:serial_out} {PAP_IO_SLEW} {SLOW}

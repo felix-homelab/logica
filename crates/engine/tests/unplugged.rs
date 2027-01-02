@@ -188,8 +188,11 @@ fn unplugged_in_a_capture_it_keeps_the_samples_and_captures_again_once_plugged_i
     assert_eq!(c["state"], "aborted");
     assert!(samples >= 5 * BLOCK, "{samples}");
     let why = c["failure"].as_str().unwrap();
-    let plain = "The analyser was unplugged. What was captured until then is kept. (";
-    assert!(why.starts_with(plain) && why.contains("not responding"), "{why}");
+    let plain = "The analyser was unplugged. What was captured until then is kept. Detail: ";
+    assert!(why.starts_with(plain) && why.contains("not responding") && why.ends_with('.'), "{why}");
+    assert_eq!(why.matches("is kept").count(), 1, "{why}");
+    let note = format!("The capture failed after {samples} samples: {why}");
+    assert!(c["notes"].as_array().unwrap().iter().any(|n| n["message"] == note.as_str()), "{c}");
     // one byte every 200 samples, up to the end
     let frames = c["decoders"][0]["frames"].as_u64().unwrap();
     assert!(frames.abs_diff(samples / 200) <= 1, "{frames} frames in {samples} samples");

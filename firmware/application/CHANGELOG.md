@@ -5,40 +5,59 @@ and the FPGA design, for the people who put them on an analyser. It has a versio
 released apart from Logica; how is in [RELEASING.md](../../RELEASING.md#dla-firmware-releases). The
 format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 
-The firmware supports both models. It has run on one DLA-32 Plus and, as a trial build, on one DLA-16 Plus.
+The firmware supports both models. It has run on one DLA-32 Plus and, as a trial build from before 0.1.0, on one DLA-16 Plus.
 
 ## [Unreleased]
-
-### Added
-
-- The PWM outputs can be changed while a capture runs, once Logica offers it. Until now such a change
-  was refused and had to be made again after the capture. If a change does not reach the FPGA, the
-  capture ends and every output goes off. Tested with a trial image on one DLA-32 Plus, not on a
-  DLA-16 Plus. (#473)
-
-### Changed
-
-- The DLA-16 Plus's files are named like the DLA-32 Plus's, without `experimental`, and the firmware
-  is no longer called experimental. What was tried
-  on that model has not changed: a trial build ran on one, the release's own package has not. (#475)
 
 ### Fixed
 
 - A trigger on a busy signal no longer shows an earlier match of its condition before the trigger
-  mark. A trigger right after the capture starts now has fewer than 32 samples before it. Not yet
-  checked on a device. (#498)
-- During a capture the PWM outputs go off 5 seconds after the computer falls silent, as they do
-  without one. With 0.1.0 it took about 7 seconds, for example after Logica had been killed.
-  With a trial image on one DLA-32 Plus it took 5 seconds. (#473)
-- A request that opens or sets up the analyser on USB 3 no longer can meet an answer that is not
-  ready yet. Found in a review of the code; not seen on an analyser. (#486)
-- Loading an FPGA design over USB for a trial ends with an error after 8 seconds when the FPGA does not
-  read it, instead of never. (#486)
-- When the firmware crashes, the reason and the place are kept for `dla_fw usb3 failure`. (#486)
-- When a block of samples is lost on the way from the FPGA to the MCU, the capture ends at once
-  and the analyser says why. Before, it stood still, and Logica said after 3 seconds that the capture
-  design had stopped sending. What came before is kept. No analyser has lost a block yet, so this is
-  tested on the computer only. (#487)
+  mark. A trigger right after the capture starts now has fewer than 32 samples before it. On one
+  DLA-32 Plus, with the design loaded from the bench, none of 4,471 captures of a signal that never
+  rests showed one. (#498)
+
+## [0.1.1] - 2027-01-01
+
+For the DLA-32 Plus and the DLA-16 Plus. The microcontroller's firmware changes; the FPGA design is
+built from the same sources as that of 0.1.0. Install it like any update, with "Update firmware…". It
+needs the same Logica and bootloader as 0.1.0. Changing an output during a capture needs Logica 0.5.0
+or later.
+
+Tried on one DLA-32 Plus on 2026-12-31 and 2027-01-01, with a trial firmware (0.0.208) of the same
+code as this release, under another version number: 4 hours 22 minutes of captures with 157,405
+output changes and 1.46 trillion edges compared, none wrong; triggers and the threshold; the cable
+pulled during a capture; the start after plugging in; and an output changed from Logica's window.
+Not tried: the DLA-16 Plus with this version, a Mac that goes to sleep during a capture, and a block
+of samples really lost inside an analyser.
+
+Known limit that stays: on a busy signal, an earlier match of the trigger can show before the trigger
+mark when the trigger fires right after the start (#491).
+
+### Added
+
+- You can change the PWM outputs while a capture runs, with Logica 0.5.0 or later. With an older
+  Logica, and with firmware 0.1.0, such a change is refused and you make it again after the capture.
+  If a change does not reach the FPGA, the capture ends and every output goes off. (#473)
+
+### Changed
+
+- The DLA-16 Plus's files are named like the DLA-32 Plus's, without `experimental`, and the firmware
+  is no longer called experimental. What was tried on that model has not changed: a trial build from
+  before 0.1.0 ran on one, no release's package has. (#475)
+
+### Fixed
+
+- During a capture the PWM outputs go off 5 seconds after the computer stops talking to the analyser,
+  as they do without a capture. With 0.1.0 it took about 7 seconds, for example after Logica had been
+  closed by force. (#473)
+- When a block of samples is damaged or lost between the FPGA and the microcontroller, the capture
+  ends at once and what came before is kept. Logica 0.5.0 and later say why. Before, the capture
+  stood still until Logica gave up after 3 seconds. (#487)
+- Opening or setting up the analyser can no longer meet an answer that is not ready yet. Found in a
+  review of the code; not seen on an analyser. (#486)
+- Loading an FPGA design over USB for a trial ends with an error after 8 seconds when the FPGA does
+  not read it, instead of never. (#486)
+- When the firmware crashes, the reason and the place are kept, for a bug report. (#486)
 
 ## [0.1.0] - 2026-12-31
 
@@ -69,5 +88,6 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
   power cut while the MCU firmware or the bootloader's record of it is written, or during a start, has
   not been tried. (#465)
 
-[Unreleased]: https://github.com/felix-homelab/logica/commits/main/firmware/application
+[Unreleased]: https://github.com/felix-homelab/logica/compare/dla-firmware-v0.1.1...HEAD
+[0.1.1]: https://github.com/felix-homelab/logica/compare/dla-firmware-v0.1.0...dla-firmware-v0.1.1
 [0.1.0]: https://github.com/felix-homelab/logica/releases/tag/dla-firmware-v0.1.0
