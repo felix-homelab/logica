@@ -29,7 +29,7 @@ fn one(conditions: &[(u32, TriggerKind)], count: u8) -> TriggerLevel {
 
 fn config(channels: Vec<u32>, rate: f64, samples: Sample, levels: Vec<TriggerLevel>) -> CaptureConfig {
     let mut config = stream_config(channels, rate, samples);
-    config.trigger = Some(Trigger { levels, position_percent: None });
+    config.trigger = Some(Trigger { levels, position_percent: None, ..Trigger::default() });
     config
 }
 

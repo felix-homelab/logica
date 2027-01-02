@@ -411,6 +411,7 @@ impl Rig {
                     continuous: false,
                 }],
                 position_percent: Some(percent),
+                ..Trigger::default()
             });
             let name = format!("trigger position {percent} % on a 1 Hz edge");
             match self.capture(&config) {
@@ -444,6 +445,7 @@ impl Rig {
                     continuous: false,
                 }],
                 position_percent: Some(50.0),
+                ..Trigger::default()
             });
             match self.capture_with(&config, true) {
                 Ok(m) => {
@@ -481,6 +483,7 @@ impl Rig {
                     },
                 ],
                 position_percent: Some(50.0),
+                ..Trigger::default()
             });
             match self.capture_with(&config, true) {
                 Ok(m) => {
@@ -515,6 +518,7 @@ impl Rig {
                     continuous: false,
                 }],
                 position_percent: None,
+                ..Trigger::default()
             });
             match self.capture_with(&config, true) {
                 Ok(m) => {
@@ -544,6 +548,7 @@ impl Rig {
                     continuous: false,
                 }],
                 position_percent: Some(50.0),
+                ..Trigger::default()
             });
             match self.capture(&config) {
                 Ok(m) => self.check(
@@ -573,6 +578,7 @@ impl Rig {
                     },
                 ],
                 position_percent: Some(50.0),
+                ..Trigger::default()
             });
             match self.capture_with(&config, true) {
                 Ok(m) => {

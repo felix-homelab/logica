@@ -328,9 +328,19 @@ is offset 0, and every chunk can be read on its own.
 
 ### The trigger (#508)
 
-`core::trigger` looks for a trigger in the store while the samples come in, for a capture whose
-trigger Logica looks for instead of the analyser. The engine has the search in the capture's intake
-(`search.rs`, below), but no command can ask for it yet.
+The device looks for a trigger itself, or Logica does in what the device streams
+([ADR 0026](adr/0026-who-looks-for-the-trigger.md)). `trigger.by` in `device.configure` says which,
+`hardware` or `software`; without it the device looks if it has a trigger of its own, else Logica.
+`triggerKinds` of a device says what each can do. `trigger.beforeSeconds` is the time to keep before
+the trigger. What the chosen one cannot do is refused (`cmd/trigger.rs`), with the offer of the other
+if that can; Logica never switches by itself. For now a device's own trigger keeps no more than it
+always has (`minBeforeSamples`), and a capture of several devices takes a software trigger on the
+first one only.
+
+For a software trigger the device gets its configuration without the trigger and at its longest
+length, as the engine ends the capture, and so do the other devices of a capture. `keep` is refused
+with it: only one rule can say what is dropped. `core::trigger` looks for the trigger in the store
+while the samples come in, in the capture's intake (`search.rs`, below).
 
 A rule is 1 to 16 steps. One meaning holds for every analyser:
 

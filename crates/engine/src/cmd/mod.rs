@@ -11,6 +11,7 @@ pub(crate) mod files;
 mod firmware;
 pub(crate) mod held;
 mod session;
+mod trigger;
 mod waveform;
 
 use schemars::JsonSchema;
@@ -33,6 +34,7 @@ pub use files::*;
 pub use firmware::*;
 pub use held::HeldInputs;
 pub use session::*;
+pub use trigger::{HardwareTrigger, SoftwareTrigger, TriggerKinds, TriggerStep};
 pub use waveform::*;
 
 fn parse<T: DeserializeOwned>(command: &str, input: Value) -> Result<T, CommandError> {

@@ -48,7 +48,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Start on this level condition; capture immediately when absent."
+              "description": "Wait for this trigger; capture immediately when absent."
             }
           },
           "required": [
@@ -103,8 +103,27 @@
           ]
         },
         "Trigger": {
-          "description": "A hardware trigger: the capture waits until its levels have matched in order.",
+          "description": "A trigger: the capture waits until its levels have matched in order. A device gets only those it\nis to look for itself.",
           "properties": {
+            "beforeSeconds": {
+              "description": "Seconds to keep before the trigger in a Stream capture; 0 when absent. When it is above 0, and\nalways when Logica looks, `samples` counts from the trigger on. A trigger that comes sooner\nstarts the capture with what there is. Whole chunks are kept, so it can be a little more.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TriggerBy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Who looks for it: the device (`hardware`) or Logica (`software`), which then sees only the\nchannels that are captured. When absent the device if it has a trigger of its own, else\nLogica. `triggerKinds` of a device says what each can do. Logica never switches by itself: what\none cannot do is refused."
+            },
             "levels": {
               "description": "The levels fire in order; each level's conditions must all hold at once.",
               "items": {
@@ -125,6 +144,21 @@
             "levels"
           ],
           "type": "object"
+        },
+        "TriggerBy": {
+          "description": "Who looks for a trigger.",
+          "oneOf": [
+            {
+              "const": "hardware",
+              "description": "The device itself.",
+              "type": "string"
+            },
+            {
+              "const": "software",
+              "description": "Logica, in what the device streams.",
+              "type": "string"
+            }
+          ]
         },
         "TriggerCondition": {
           "description": "One trigger condition on one channel.",

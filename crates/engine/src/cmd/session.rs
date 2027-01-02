@@ -46,7 +46,7 @@ pub(crate) fn get(e: &mut Engine, _: &Ctx, _: Nothing) -> Result<Done, CommandEr
             .running
             .iter()
             .flat_map(|r| {
-                r.devices.iter().map(|d| RunningEntry { device: d.clone(), capture: r.capture.clone() })
+                r.devices.iter().map(|d| RunningEntry { device: d.clone(), capture: r.capture.id.clone() })
             })
             .collect(),
         recent: e.history.iter().rev().take(20).cloned().collect(),
@@ -122,7 +122,7 @@ pub(crate) fn pause_agents(e: &mut Engine, ctx: &Ctx, i: PauseAgentsIn) -> Resul
                 .any(|d| e.leases.get(d).is_some_and(|a| matches!(a, crate::contract::Actor::Agent(_))))
             {
                 r.stop.stop();
-                stopped.push(r.capture.clone());
+                stopped.push(r.capture.id.clone());
             }
         }
     }

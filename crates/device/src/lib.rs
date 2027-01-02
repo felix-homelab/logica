@@ -105,6 +105,26 @@ pub struct Capabilities {
     /// Hardware trigger levels the device can wait for in sequence; 0 when it has no trigger.
     #[serde(default)]
     pub trigger_levels: u32,
+    /// What that trigger can do besides; clients get it from the engine (`triggerKinds`).
+    #[serde(skip)]
+    pub own_trigger: OwnTrigger,
+}
+
+/// What a device's own trigger can do, beyond its number of levels. The default claims nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnTrigger {
+    /// The highest count of a level.
+    pub most_count: u8,
+    /// Whether it is known to see inputs that are not captured.
+    pub any_input: bool,
+    /// Samples a stream keeps from before the trigger, as part of the samples asked for.
+    pub before: Sample,
+}
+
+impl Default for OwnTrigger {
+    fn default() -> Self {
+        OwnTrigger { most_count: 1, any_input: false, before: 0 }
+    }
 }
 
 impl Capabilities {
@@ -120,6 +140,7 @@ impl Capabilities {
             threshold: None,
             outputs: 0,
             trigger_levels: 0,
+            own_trigger: OwnTrigger::default(),
         }
     }
 }
@@ -135,8 +156,19 @@ pub enum TriggerKind {
     Change,
 }
 
-/// A hardware trigger: the capture waits until its levels have matched in order.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+/// Who looks for a trigger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TriggerBy {
+    /// The device itself.
+    Hardware,
+    /// Logica, in what the device streams.
+    Software,
+}
+
+/// A trigger: the capture waits until its levels have matched in order. A device gets only those it
+/// is to look for itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Trigger {
     /// The levels fire in order; each level's conditions must all hold at once.
@@ -145,6 +177,17 @@ pub struct Trigger {
     /// before it are the pre-trigger); 1 % when absent. A Stream starts at the trigger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position_percent: Option<f64>,
+    /// Who looks for it: the device (`hardware`) or Logica (`software`), which then sees only the
+    /// channels that are captured. When absent the device if it has a trigger of its own, else
+    /// Logica. `triggerKinds` of a device says what each can do. Logica never switches by itself: what
+    /// one cannot do is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<TriggerBy>,
+    /// Seconds to keep before the trigger in a Stream capture; 0 when absent. When it is above 0, and
+    /// always when Logica looks, `samples` counts from the trigger on. A trigger that comes sooner
+    /// starts the capture with what there is. Whole chunks are kept, so it can be a little more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_seconds: Option<f64>,
 }
 
 /// One trigger level of AND-ed conditions.
@@ -184,7 +227,7 @@ pub struct CaptureConfig {
     pub samples: Sample,
     pub mode: CaptureMode,
     pub threshold_volts: Option<f64>,
-    /// Start on this level condition; capture immediately when absent.
+    /// Wait for this trigger; capture immediately when absent.
     pub trigger: Option<Trigger>,
 }
 
@@ -799,6 +842,7 @@ mod tests {
             threshold: Some((-5.0, 5.0, 0.1)),
             outputs: 0,
             trigger_levels: 0,
+            own_trigger: OwnTrigger::default(),
         }
     }
     fn cfg(n: u32, rate: f64) -> CaptureConfig {
@@ -918,21 +962,24 @@ mod tests {
             continuous: false,
         };
         let mut c = cfg(4, 100e6);
-        c.trigger = Some(Trigger { levels: vec![rising(0)], position_percent: None });
+        c.trigger = Some(Trigger { levels: vec![rising(0)], position_percent: None, ..Trigger::default() });
         let error = caps().check(&c).unwrap_err().0;
         assert!(error.contains("no hardware trigger"), "{error}");
         let with = Capabilities { trigger_levels: 2, ..caps() };
         assert!(with.check(&c).is_ok());
-        c.trigger = Some(Trigger { levels: vec![rising(0); 3], position_percent: None });
+        c.trigger =
+            Some(Trigger { levels: vec![rising(0); 3], position_percent: None, ..Trigger::default() });
         assert!(with.check(&c).unwrap_err().0.contains("at most 2 levels"));
         let one = Capabilities { trigger_levels: 1, ..caps() };
-        c.trigger = Some(Trigger { levels: vec![rising(0); 2], position_percent: None });
+        c.trigger =
+            Some(Trigger { levels: vec![rising(0); 2], position_percent: None, ..Trigger::default() });
         assert!(one.check(&c).unwrap_err().0.contains("at most 1 level"));
-        c.trigger = Some(Trigger { levels: vec![rising(99)], position_percent: None });
+        c.trigger = Some(Trigger { levels: vec![rising(99)], position_percent: None, ..Trigger::default() });
         assert!(with.check(&c).unwrap_err().0.contains("channel 99"));
-        c.trigger = Some(Trigger { levels: vec![rising(0)], position_percent: Some(0.0) });
+        c.trigger =
+            Some(Trigger { levels: vec![rising(0)], position_percent: Some(0.0), ..Trigger::default() });
         assert!(with.check(&c).unwrap_err().0.contains("above 0 %"));
-        c.trigger = Some(Trigger { levels: vec![], position_percent: None });
+        c.trigger = Some(Trigger { levels: vec![], position_percent: None, ..Trigger::default() });
         assert!(with.check(&c).unwrap_err().0.contains("at least one condition"));
     }
 

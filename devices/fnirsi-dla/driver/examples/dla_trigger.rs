@@ -205,7 +205,11 @@ fn capture(
     levels: &[TriggerLevel],
     stop_after: Option<Duration>,
 ) -> Result<(), String> {
-    let trigger = (!levels.is_empty()).then(|| Trigger { levels: levels.to_vec(), position_percent: None });
+    let trigger = (!levels.is_empty()).then(|| Trigger {
+        levels: levels.to_vec(),
+        position_percent: None,
+        ..Trigger::default()
+    });
     let fires = trigger.as_ref().and_then(|_| fires_at(levels, window(channels.len(), rate_hz).0));
     #[allow(clippy::cast_precision_loss)]
     let config = CaptureConfig {

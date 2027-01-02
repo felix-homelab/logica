@@ -54,6 +54,7 @@ fn level(conditions: &[(u32, TriggerKind)]) -> Trigger {
             continuous: false,
         }],
         position_percent: Some(10.0),
+        ..Trigger::default()
     }
 }
 

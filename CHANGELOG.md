@@ -9,6 +9,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Added
 
+- Logica can look for a capture's trigger itself, in what the analyser streams, and keep a chosen
+  time before it: `by: "software"` and `beforeSeconds` in the trigger of `device.configure` and of the
+  MCP tool `capture`. It works for every analyser that streams, also one without a trigger, with up
+  to 16 levels. The length then counts from the trigger. `triggerKinds` in `device.list` says what the
+  analyser and Logica can each do. The window does not offer it yet. (#547)
 - Logica keeps the computer from going to sleep while a capture runs or waits for its trigger, and
   says so at the bottom of the window. The screen may turn off. Closing a laptop's lid still puts it
   to sleep, and the engine without a window does not do this. (#529)

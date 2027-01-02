@@ -1407,7 +1407,7 @@
               "type": "null"
             }
           ],
-          "description": "Start on this level condition; capture immediately when absent."
+          "description": "Wait for this trigger; capture immediately when absent."
         }
       },
       "required": [
@@ -2841,6 +2841,11 @@
             "$ref": "#/$defs/Output"
           },
           "type": "array"
+        },
+        "triggerKinds": {
+          "$ref": "#/$defs/TriggerKinds",
+          "default": {},
+          "description": "Who can look for a trigger, the device or Logica, and what each can do."
         }
       },
       "required": [
@@ -3985,6 +3990,49 @@
         "info"
       ],
       "type": "string"
+    },
+    "HardwareTrigger": {
+      "description": "What the device's own trigger can do.",
+      "properties": {
+        "anyInput": {
+          "description": "Whether it also sees inputs that the capture does not record. False when that is not known.",
+          "type": "boolean"
+        },
+        "levels": {
+          "description": "The most levels, which fire in order.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "minBeforeSamples": {
+          "description": "How many samples a stream keeps from before the trigger, so the most that `beforeSeconds` can\nask for.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mostCount": {
+          "description": "The highest `count` of a level.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps": {
+          "description": "What a level can wait for. More may be added: leave out the ones you do not know.",
+          "items": {
+            "$ref": "#/$defs/TriggerStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "levels",
+        "mostCount",
+        "steps",
+        "anyInput",
+        "minBeforeSamples"
+      ],
+      "type": "object"
     },
     "HeldInputs": {
       "properties": {
@@ -5965,6 +6013,37 @@
       ],
       "description": "A setting's value: a number, a choice (text) or a switch."
     },
+    "SoftwareTrigger": {
+      "description": "What Logica can do when it looks for the trigger: on the inputs that the capture records.",
+      "properties": {
+        "levels": {
+          "description": "The most levels, which fire in order.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mostCount": {
+          "description": "The highest `count` of a level.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps": {
+          "description": "What a level can wait for. More may be added: leave out the ones you do not know.",
+          "items": {
+            "$ref": "#/$defs/TriggerStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "levels",
+        "mostCount",
+        "steps"
+      ],
+      "type": "object"
+    },
     "Source": {
       "properties": {
         "detail": {
@@ -6109,8 +6188,27 @@
       "type": "string"
     },
     "Trigger": {
-      "description": "A hardware trigger: the capture waits until its levels have matched in order.",
+      "description": "A trigger: the capture waits until its levels have matched in order. A device gets only those it\nis to look for itself.",
       "properties": {
+        "beforeSeconds": {
+          "description": "Seconds to keep before the trigger in a Stream capture; 0 when absent. When it is above 0, and\nalways when Logica looks, `samples` counts from the trigger on. A trigger that comes sooner\nstarts the capture with what there is. Whole chunks are kept, so it can be a little more.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who looks for it: the device (`hardware`) or Logica (`software`), which then sees only the\nchannels that are captured. When absent the device if it has a trigger of its own, else\nLogica. `triggerKinds` of a device says what each can do. Logica never switches by itself: what\none cannot do is refused."
+        },
         "levels": {
           "description": "The levels fire in order; each level's conditions must all hold at once.",
           "items": {
@@ -6131,6 +6229,21 @@
         "levels"
       ],
       "type": "object"
+    },
+    "TriggerBy": {
+      "description": "Who looks for a trigger.",
+      "oneOf": [
+        {
+          "const": "hardware",
+          "description": "The device itself.",
+          "type": "string"
+        },
+        {
+          "const": "software",
+          "description": "Logica, in what the device streams.",
+          "type": "string"
+        }
+      ]
     },
     "TriggerCondition": {
       "description": "One trigger condition on one channel.",
@@ -6163,6 +6276,34 @@
       ],
       "type": "string"
     },
+    "TriggerKinds": {
+      "description": "Who can look for a trigger on this device, and what each can do. Without either the device\ncaptures without a trigger only.",
+      "properties": {
+        "hardware": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HardwareTrigger"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The device itself: what a trigger has unless `by` says otherwise. Absent when it has no\ntrigger of its own."
+        },
+        "software": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SoftwareTrigger"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Logica, in what the device streams. Absent when it does not stream."
+        }
+      },
+      "type": "object"
+    },
     "TriggerLevel": {
       "description": "One trigger level of AND-ed conditions.",
       "properties": {
@@ -6190,6 +6331,16 @@
         "conditions"
       ],
       "type": "object"
+    },
+    "TriggerStep": {
+      "description": "What a trigger level waits for.",
+      "oneOf": [
+        {
+          "const": "inputs",
+          "description": "Levels and edges of inputs, all at once (`conditions`).",
+          "type": "string"
+        }
+      ]
     },
     "Unit": {
       "enum": [

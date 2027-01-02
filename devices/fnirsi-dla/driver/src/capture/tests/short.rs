@@ -104,6 +104,7 @@ fn check(mode: &Mode, from: u64, fires: u64, wanted: u64, lost: bool) {
             continuous: false,
         }],
         position_percent: None,
+        ..Trigger::default()
     });
     let mut device = analyser(&mut bench).with_report(fast_release(false, true));
     device.configure(&config).unwrap();

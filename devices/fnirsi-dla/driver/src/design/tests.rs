@@ -213,6 +213,7 @@ fn trigger_on(channel: u32, kind: TriggerKind) -> Trigger {
             continuous: false,
         }],
         position_percent: Some(10.0),
+        ..Trigger::default()
     }
 }
 
@@ -360,6 +361,8 @@ fn a_trigger_is_offered_only_where_the_design_reports_a_window() {
     // the fast design's own report has no window
     let report = logica_fnirsi_dla_protocol::design::fast(false, true);
     assert_eq!(capabilities_from(&report, 32).unwrap().trigger_levels, 0);
+    // and one without the table says nothing of its trigger: the position says what it keeps
+    assert_eq!(capabilities_from(&report, 32).unwrap().own_trigger, Default::default());
     // a design that did not report keeps its one level
     let found = plan(&[0], 1e6, None).unwrap();
     assert!(found.trigger(&trigger_on(0, TriggerKind::Rising), 100).is_ok());
@@ -426,6 +429,8 @@ fn a_release_build_offers_the_stock_analysers_rates_and_no_more() {
     rates.reverse();
     assert_eq!(capabilities.rates_hz, rates);
     assert_eq!(capabilities.trigger_levels, 16);
+    let own = logica_device::OwnTrigger { most_count: 255, any_input: true, before: 32 };
+    assert_eq!(capabilities.own_trigger, own);
     let tops: Vec<(u32, f64)> =
         capabilities.limits.iter().map(|limit| (limit.max_channels, limit.max_rate_hz)).collect();
     assert_eq!(tops, [(2, 1e9), (4, 500e6), (8, 250e6), (16, 125e6), (32, 50e6)]);

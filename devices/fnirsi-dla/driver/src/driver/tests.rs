@@ -282,7 +282,8 @@ fn a_dl16_has_sixteen_channels_and_one_trigger_level() {
     seventeen.channels = (0..16).collect();
     assert!(caps.check(&seventeen).is_ok());
     let mut two_levels = config(Buffer, vec![0], 1000);
-    two_levels.trigger = Some(Trigger { levels: vec![rising(0); 2], position_percent: None });
+    two_levels.trigger =
+        Some(Trigger { levels: vec![rising(0); 2], position_percent: None, ..Trigger::default() });
     assert!(device.configure(&two_levels).unwrap_err().0.contains("at most 1 level"));
 }
 
@@ -354,6 +355,7 @@ fn the_rates_and_limits_are_the_measured_ones() {
     let caps = device.capabilities().clone();
     assert_eq!(caps.rates_hz.len(), 15);
     assert_eq!(caps.trigger_levels, 16);
+    assert_eq!((caps.own_trigger.most_count, caps.own_trigger.before), (255, 0), "a stream starts at it");
     assert_eq!(caps.threshold, Some((-5.0, 5.0, 0.01)));
     // the buffer's memory is shared by the channel slots: one channel has it alone, up to 8 share
     // it in eight slots, then 16 and 32
@@ -448,9 +450,11 @@ fn bad_configurations_are_explained() {
     assert_eq!(device.capabilities().max_samples, Some((1 << 40) - 1));
     assert_ne!(device.capabilities().max_samples, crate::capture::capabilities(32).max_samples);
     let mut late = config(CaptureMode::Buffer, vec![0], 1000);
-    late.trigger = Some(Trigger { levels: vec![rising(0)], position_percent: Some(100.0) });
+    late.trigger =
+        Some(Trigger { levels: vec![rising(0)], position_percent: Some(100.0), ..Trigger::default() });
     assert!(device.configure(&late).unwrap_err().0.contains("below 100 %"));
-    late.trigger = Some(Trigger { levels: vec![rising(0); 17], position_percent: None });
+    late.trigger =
+        Some(Trigger { levels: vec![rising(0); 17], position_percent: None, ..Trigger::default() });
     assert!(device.configure(&late).unwrap_err().0.contains("at most 16 levels"));
 }
 
@@ -552,6 +556,7 @@ fn a_trigger_arms_the_setup_and_marks_time_zero() {
             rising(1),
         ],
         position_percent: Some(25.0),
+        ..Trigger::default()
     });
     let mut frame = trigger::AdvancedTrigger::all_disabled(2);
     frame.counts[0] = 2;
@@ -634,7 +639,7 @@ fn a_stopped_stream_keeps_what_arrived() {
 #[test]
 fn a_stop_while_the_trigger_waits_still_stops_the_device() {
     let mut config = config(CaptureMode::Stream, vec![0], 1000);
-    config.trigger = Some(Trigger { levels: vec![rising(5)], position_percent: None });
+    config.trigger = Some(Trigger { levels: vec![rising(5)], position_percent: None, ..Trigger::default() });
     let mut frame = trigger::AdvancedTrigger::all_disabled(1);
     frame.set(0, 5, trigger::Code::Rising).unwrap();
     let mut steps = open_steps();
