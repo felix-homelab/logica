@@ -110,6 +110,7 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
     let title = i.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| name.clone());
     let source = StdFile::open(&path).map_err(|x| io_err(&path, &x))?;
     let format = format_of(&path, &source)?;
+    leave_to_person(e, &path);
     let budget = e.cfg.cache_budget;
     let (store, mut meta, session, backed) = if format == Format::Lacap {
         drop(source);
@@ -128,6 +129,10 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
                 // the working folder may not exist yet (a first start)
                 std::fs::create_dir_all(dir).map_err(|x| io_err(dir, &x))?;
                 let f = StdFile::create(&work).map_err(|x| io_err(&work, &x))?;
+                // an id a client chose can be a path, which may lead out of the folder
+                if Path::new(&id).file_name() == Some(id.as_ref()) {
+                    e.working.insert(id.clone());
+                }
                 StoreTarget { backing: Arc::new(f), cache_budget: budget }
             }
             None => StoreTarget { backing: Arc::new(logica_core::io::MemFile::new()), cache_budget: budget },
@@ -137,8 +142,12 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
             Format::Sr => import::sr::import,
             _ => import::vcd::import,
         };
-        let imp = importer(&source, &name, &target, &mut |_, _| {})
-            .map_err(|x| err(ErrorCode::InvalidInput, x.to_string()))?;
+        let imp = importer(&source, &name, &target, &mut |_, _| {});
+        drop(target);
+        if imp.is_err() {
+            remove_working(e, &id);
+        }
+        let imp = imp.map_err(|x| err(ErrorCode::InvalidInput, x.to_string()))?;
         (imp.store, imp.meta, SavedSession::default(), false)
     };
     meta.id = id.clone();
@@ -322,6 +331,31 @@ pub(crate) fn keep(e: &mut Engine, capture: &str, dir: &Path) -> Result<PathBuf,
     Ok(target)
 }
 
+/// Removes the working file of `capture`, which is gone: closing cannot be undone, and no later
+/// start offers the file. Only one this engine made and nobody was given since; a file that was
+/// opened or saved to is the person's. One that cannot be removed stays, as the capture is closed
+/// either way.
+pub(crate) fn remove_working(e: &mut Engine, capture: &str) {
+    let ring = e.rings.remove(capture);
+    if !e.working.remove(capture) {
+        return;
+    }
+    let Some(work) = e.cfg.data_dir.as_ref().map(|d| d.join(format!("{capture}.lacap"))) else { return };
+    if ring {
+        remove_segments(&work);
+    } else {
+        let _ = std::fs::remove_file(work);
+    }
+}
+
+/// The person saves to `path` or opened it: should it be the working file of an open capture, it
+/// stays when that one closes.
+fn leave_to_person(e: &mut Engine, path: &Path) {
+    if let Some(dir) = &e.cfg.data_dir {
+        e.working.retain(|id| !same_file(&dir.join(format!("{id}.lacap")), path));
+    }
+}
+
 /// Removes a ring capture's working file and its segments, `c1.lacap`, `c1.lacap.1` and on.
 fn remove_segments(work: &Path) {
     let (Some(dir), Some(name)) = (work.parent(), work.file_name()) else { return };
@@ -370,6 +404,8 @@ pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, Comma
             "Captures are saved as .lacap; exporting to .sr, VCD or CSV comes in milestone M5.",
         ));
     }
+    leave_to_person(e, &target);
+    let c = e.capture(&i.capture)?;
     let session = saved_session(c);
     let fail = |x: lacap::LacapError| {
         err(ErrorCode::Failed, format!("{} could not be saved: {x}", target.display()))
@@ -429,7 +465,9 @@ pub(crate) fn close(e: &mut Engine, ctx: &Ctx, i: CaptureRef) -> Result<Done, Co
             _ => e.stop_capture_of(&i.capture),
         }
     }
-    e.captures.remove(&i.capture);
+    // the capture first, as it holds the file open
+    drop(e.captures.remove(&i.capture));
+    remove_working(e, &i.capture);
     if let Some(f) = i.front.filter(|f| e.captures.contains_key(f)) {
         e.active = Some(f);
     } else if e.active.as_deref() == Some(&i.capture) {
