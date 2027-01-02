@@ -28,6 +28,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- Undoing an agent's view change made during a capture shows all of the capture instead of the
+  empty view it began with. `view.set` takes `whole` to ask for that view. (#527)
 - A DLA with Logica's firmware no longer shows an earlier match of the trigger condition before the
   trigger mark on a busy signal. It takes a version of the firmware after 0.1.1. A trigger right
   after the capture starts now has fewer than 32 samples before it. (#498)
