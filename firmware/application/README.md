@@ -365,7 +365,8 @@ waits for a trigger, and stay on for a computer that takes each burst 1.9 s late
 on, a computer that stops taking the stream must have the design told to stop 2 s later, and one
 that falls silent while there is nothing to send must not. After a hot reset and after a new
 configuration in the middle of a relay the design must be told to stop at once; a warm reset is
-not modelled. CI runs it on every image. It is there because the relay once lost a tenth of its rate while every unit test
+not modelled. The relay's runs are
+repeated with the behaviour `quick-relay` and with bursts of five. CI runs it on every image. It is there because the relay once lost a tenth of its rate while every unit test
 passed ([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and
 the loop around them was too slow.
 
@@ -1581,6 +1582,8 @@ relay runs.
 | `spaced-ready` | at least 2 µs between two writes to `USB_FC_CTRL`, whichever endpoint they are for | is a "ready" lost when another follows it too soon? |
 | `held-looks-again` | an event of the command endpoints that is held for a second report counts after all when the block has no buffer left there, and the host is told again when it has | does holding an event leave endpoint 2 without a buffer? |
 | `restarts-silent` | when a burst or a reply waits for the host and no endpoint had an event for 1 s, the firmware takes the link for lost: it switches its USB 3 block off, waits 100 ms and starts it again, up to 3 times within 5 s, then it goes to USB 2. Outputs go off, as whenever the host goes | does the block come back without the host's reset? |
+| `quick-relay` | a relay that has half its ring or more waiting for the host looks at nothing but its burst when that is about to end, for 5.5 µs at most, with the next one worked out before. It acknowledges the end before it waits for the register to be steady | how much faster is a relay that arms about 1 µs sooner (#532)? |
+| `announces-4`, `announces-5` | the stream's endpoint is announced with bursts of 4 or 5 packets and not 16. The computer reads that when USB 3 starts, so `usb3 leave` and `usb3 stay` come after it. Only one of the two can be on | does the host stop fewer bursts when it knows their length? |
 
 **What they cost in stream rate**, from the code and the simulation, not measured:
 
@@ -1589,14 +1592,17 @@ relay runs.
   to 10 µs to handle: 0.1 % at 200 commands a second, 5 % at the 8,000 a second of the simulation. A
   request on endpoint 0 has three such events, not simulated.
 - `spaced-ready`: under 1 % in the same simulation.
+- `quick-relay`: it is there to gain. In the emulator a relay goes from 267 to 286 MB/s, and beside
+  commands that come all the time from 229 to 224. What is expected on the analyser, and the plan to
+  measure it, are in [usb3-research.md](../usb3-research.md#how-fast-it-could-be-and-what-hydrausb3-does).
 - `restarts-silent`: nothing. It is looked at once in a millisecond, not at a burst. What it costs is
   the connection when it is wrong: a program that is frozen for 1 s with a burst waiting, or that ended
   without taking its reply, looks the same from the analyser as a stuck block, and then the analyser
   leaves the computer for a moment. Without it such a stream is given up after 2 s and the connection
   stays. A block that goes silent while nothing waits is not noticed.
 
-The tests run the first four with the same simulated host as above: no packet and no command is lost or
-repeated by them, but for the stop named with `no-search`. Of the fifth they run when a silence has
+The tests run the first four and `quick-relay` with the same simulated host as above: no packet and no
+command is lost or repeated by them, but for the stop named with `no-search`. Of `restarts-silent` they run when a silence has
 lasted (`src/stall.rs`) and what the link does then (`src/link.rs`). The recorder, the
 command and the words are tested on the computer against the firmware's own code; the hooks in
 `src/usb3_block.rs`, and with them endpoint 0 between bursts, are read, not run.
@@ -1740,7 +1746,8 @@ maintainer's DLA-32 Plus since 2026-12-25 (#356; why it was slow before is in
 `../usb3-research.md`, "Who looks at the relay decides its rate").
 
 - **The test pattern**, build 246, relays of 262,144 blocks in bursts of 4: 302.4, 306.0, 307.2 and
-  307.2 MB/s, every sample right and no block lost. The test stream: 311.6 and 311.5 MB/s.
+  307.2 MB/s, every sample right and no block lost. The test stream: 311.6 and 311.5 MiB/s, which
+  is 326.7 and 326.6 MB/s.
 - **Real inputs**, build 245, idle, 10 s each, every one as fast as the signal: 8 channels at
   250 MS/s 255.5 MB/s, 4 at 500 MS/s 244.3, 16 at 125 MS/s 135.3, 32 at 50 MS/s 180.2, 1 at 1 GS/s
   127.7.
@@ -1908,7 +1915,7 @@ one.
   at least 280 MB/s. `usb3 leave` then says how often the host stopped a burst and how many of a
   thousand events were answered on the short path: with S stops in 65,536 bursts at least
   990 x 65,536 / (65,536 + S). An image below that is not kept: one that passed every other step had
-  lost a tenth of its rate unnoticed (#356). Seen on 2026-12-25: 291.7 and 311 MB/s, 7,130 stops
+  lost a tenth of its rate unnoticed (#356). Seen on 2026-12-25: 291.7 and 326.6 MB/s, 7,130 stops
   and 901.
 - On a USB 2 port, a USB 2 cable and after `usb3 leave`, describe gives the reason that fits, and
   the app shows its sentence.

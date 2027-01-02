@@ -6,7 +6,9 @@
 use std::collections::VecDeque;
 
 use super::*;
-use crate::failure::{BEHAVIOURS, BETWEEN_BURSTS, HELD_LOOKS_AGAIN, NO_SEARCH, READY_GAP_US, SPACED_READY};
+use crate::failure::{
+    BEHAVIOURS, BETWEEN_BURSTS, HELD_LOOKS_AGAIN, NO_SEARCH, QUICK_RELAY, READY_GAP_US, SPACED_READY,
+};
 
 /// What the block does with an event that comes while it holds another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +70,8 @@ struct Usb {
     /// When the host was told last, and the shortest time between two such.
     told: Option<u32>,
     told_after: u32,
+    /// What a packet takes.
+    packet_ticks: u32,
 }
 
 impl Usb {
@@ -90,6 +94,7 @@ impl Usb {
             tells_again: false,
             told: None,
             told_after: u32::MAX,
+            packet_ticks: PACKET_TICKS,
         }
     }
 
@@ -133,7 +138,7 @@ impl Usb {
     /// A packet goes through.
     fn packet(&mut self, event: Event) {
         let stops = event == Event::STREAM && self.busy && self.below(40) == 0;
-        let time = self.time;
+        let (time, packet_ticks) = (self.time, self.packet_ticks);
         let endpoint = &mut self.endpoints[at(event)];
         endpoint.armed -= 1;
         let last = endpoint.armed == 0 || stops;
@@ -142,7 +147,7 @@ impl Usb {
                 assert_eq!(endpoint.address, self.packets * PACKET, "every packet once, in order");
                 self.packets += 1;
                 endpoint.address += PACKET;
-                endpoint.next = time + PACKET_TICKS;
+                endpoint.next = time + packet_ticks;
             }
             Event::COMMAND => {
                 self.commands += 1;
@@ -152,7 +157,10 @@ impl Usb {
                 self.waits = false;
                 // the next command, at any moment of a burst
                 let pause = self.below(200 * TICKS_PER_US);
-                self.endpoints[at(Event::COMMAND)].next = time + pause;
+                // at the wire's speed there is no slack for a command that comes before the reply
+                // it follows is counted, which no computer sends
+                let least = if self.packet_ticks < PACKET_TICKS { SETTLE_TICKS } else { 0 };
+                self.endpoints[at(Event::COMMAND)].next = time + least + pause;
             }
         }
         // the event comes with the count, after it or before it
@@ -240,7 +248,7 @@ impl Block for Usb {
             0x09 => Event::COMMAND,
             _ => Event::REPLY,
         };
-        let time = self.time;
+        let (time, packet_ticks) = (self.time, self.packet_ticks);
         if let Some(before) = self.told.replace(time) {
             self.told_after = self.told_after.min(time - before);
         }
@@ -252,7 +260,7 @@ impl Block for Usb {
         }
         assert_eq!(endpoint.armed, value >> 6);
         endpoint.told = true;
-        endpoint.next = endpoint.next.max(time + PACKET_TICKS);
+        endpoint.next = endpoint.next.max(time + packet_ticks);
         if event == Event::STREAM
             && let Some(ended) = self.ended.take()
         {
@@ -285,6 +293,8 @@ struct Firmware {
     /// The events that waited for the end of a burst, and the commands handled with one out.
     waited: u32,
     beside: u32,
+    /// The bursts whose end [`Burst::chase`] answered.
+    chased: u32,
 }
 
 impl Firmware {
@@ -301,6 +311,7 @@ impl Firmware {
             later: Later::default(),
             waited: 0,
             beside: 0,
+            chased: 0,
         };
         firmware.arm_aside(usb, Event::COMMAND);
         firmware
@@ -348,6 +359,9 @@ impl Firmware {
             if !streams || (self.later.any() && self.burst.waiting == 0) {
                 break;
             }
+            if self.behaviour & QUICK_RELAY != 0 && self.chase(usb) {
+                continue;
+            }
             let status = usb.status();
             if Event::STREAM.is_named_by(status) {
                 self.stream_event(usb, false);
@@ -383,6 +397,22 @@ impl Firmware {
             }
             None => {}
         }
+    }
+
+    fn chase(&mut self, usb: &mut Usb) -> bool {
+        // now and then the ring holds too little
+        if self.later.any() || usb.below(8) == 0 || !self.burst.ends_soon(usb) {
+            return false;
+        }
+        match self.burst.chase(usb, self.base() + PACKETS * PACKET, PACKETS, 5) {
+            Chase::NotYet => return false,
+            Chase::Followed(_) => {
+                self.number += 1;
+                self.chased += 1;
+            }
+            Chase::Ended => self.stream_event(usb, false),
+        }
+        true
     }
 
     fn stream_event(&mut self, usb: &mut Usb, late: bool) {
@@ -470,7 +500,7 @@ fn a_stream_with_commands_at_any_moment_stays_whole_whatever_the_block_keeps() {
 #[test]
 fn every_behaviour_keeps_the_stream_whole() {
     let together = BEHAVIOURS & !NO_SEARCH;
-    for behaviour in [0, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, together] {
+    for behaviour in [0, BETWEEN_BURSTS, SPACED_READY, HELD_LOOKS_AGAIN, QUICK_RELAY, together] {
         let (mut sent, mut commands) = (0, 0);
         for keeps in ALL {
             for seed in 1..=8u32 {
@@ -478,6 +508,10 @@ fn every_behaviour_keeps_the_stream_whole() {
                 usb.tells_again = behaviour & HELD_LOOKS_AGAIN != 0;
                 let mut firmware = Firmware::new(&mut usb);
                 firmware.behaviour = behaviour;
+                if behaviour & QUICK_RELAY != 0 {
+                    // it goes by when a burst must end
+                    usb.packet_ticks = super::PACKET_TICKS;
+                }
                 firmware.stream(&mut usb);
                 while usb.time < 5_000_000 {
                     firmware.turn(&mut usb, true);
@@ -487,6 +521,7 @@ fn every_behaviour_keeps_the_stream_whole() {
                 assert!(usb.packets > 60_000, "{which}: {} packets", usb.packets);
                 assert!(usb.commands > 1_500, "{which}: {} commands", usb.commands);
                 assert!(usb.commands - firmware.handled <= 1, "{which}");
+                assert_eq!(firmware.chased > 2_000, behaviour & QUICK_RELAY != 0, "{which}");
                 if behaviour & BETWEEN_BURSTS != 0 {
                     assert!(firmware.waited > 1_000, "{which}: {} waited", firmware.waited);
                     // only one whose event was lost is handled when it is found
@@ -740,6 +775,49 @@ fn a_burst_in_the_usual_case_takes_nine_register_accesses() {
     let control = firmware.burst.steady(&mut usb, control, noticed, 0).unwrap();
     firmware.burst.follow(&mut usb, control, PACKETS * PACKET, PACKETS);
     assert_eq!(usb.accesses - before, 9);
+}
+
+/// With [`QUICK_RELAY`] it is as many, but the event is cleared before the wait for a steady register,
+/// and the one look more comes after the host was told.
+#[test]
+fn a_chased_burst_is_followed_as_soon_as_the_register_may_be_written() {
+    let mut usb = Usb::new(Keeps::TheNewest, 1);
+    usb.busy = false;
+    let mut firmware = Firmware::new(&mut usb);
+    firmware.stream(&mut usb);
+    let next = PACKETS * PACKET;
+    assert_eq!(firmware.burst.chase(&mut usb, next, PACKETS, 5), Chase::NotYet, "far from its end");
+    while usb.ended.is_none() {
+        usb.ticks(1);
+    }
+    usb.ticks(SETTLE_TICKS);
+    let before = usb.accesses;
+    assert!(matches!(firmware.burst.chase(&mut usb, next, PACKETS, 5), Chase::Followed(_)));
+    assert_eq!((usb.accesses - before, firmware.burst.crossed, usb.events.len()), (8, 0, 0));
+    // another endpoint's event is left alone, and is not waited behind
+    usb.events.push(Event::COMMAND);
+    assert_eq!(firmware.burst.chase(&mut usb, 2 * next, PACKETS, 5), Chase::NotYet);
+    assert_eq!(usb.events, [Event::COMMAND]);
+}
+
+#[test]
+fn a_burst_ends_soon_once_its_packets_can_have_gone_and_not_for_ever() {
+    let mut usb = Usb::new(Keeps::TheNewest, 1);
+    for packets in 1..=5 {
+        let mut burst = Burst::new(usb.now());
+        assert!(!burst.ends_soon(&mut usb), "none is armed");
+        burst.waiting = packets;
+        let armed = usb.time;
+        burst.armed = 0u32.wrapping_sub(armed);
+        let mut soon = Vec::new();
+        while usb.time < armed + 20 * TICKS_PER_US {
+            if burst.ends_soon(&mut usb) {
+                soon.push(usb.time - armed);
+            }
+        }
+        let from = packets * super::PACKET_TICKS + TICKS_PER_US / 2;
+        assert_eq!((soon[0], soon.len()), (from, 83), "{packets} packets");
+    }
 }
 
 #[test]

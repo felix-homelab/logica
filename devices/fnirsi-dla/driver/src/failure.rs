@@ -147,7 +147,7 @@ pub fn behaviours_named(names: &[&str]) -> Result<u8, String> {
     if names == ["usual"] {
         return Ok(0);
     }
-    names.iter().try_fold(0, |all, name| {
+    let all = names.iter().try_fold(0, |all, name| {
         let found = wire::BEHAVIOURS.iter().find(|(_, known, _)| known == name);
         found.map(|(bit, ..)| all | bit).ok_or_else(|| {
             let known: Vec<&str> = wire::BEHAVIOURS.iter().map(|&(_, known, _)| known).collect();
@@ -156,7 +156,12 @@ pub fn behaviours_named(names: &[&str]) -> Result<u8, String> {
                 known.join(", ")
             )
         })
-    })
+    })?;
+    let both = wire::ANNOUNCES_4 | wire::ANNOUNCES_5;
+    if all & both == both {
+        return Err("announces-4 and announces-5 exclude each other: one burst is announced.".to_string());
+    }
+    Ok(all)
 }
 
 /// Says in words what a record holds: why it was made, what the firmware believed and what the
