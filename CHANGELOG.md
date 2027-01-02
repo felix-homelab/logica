@@ -34,7 +34,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - Quitting Logica removes the working files of the captures still open, after those to be kept are
   saved, and the next start removes what a crash left. Before, they could take gigabytes until a
   later capture got the same number. A file with a saved capture in it stays, and a new capture no
-  longer overwrites it. (#543)
+  longer overwrites it. (#546)
 - Saving a capture, or exporting values, onto a file that an open capture still reads its data from
   is refused, with what to do instead. Before, it could destroy that capture: for example when a
   `.lacap` was opened, saved as another file and then saved under its first name again, or was open
