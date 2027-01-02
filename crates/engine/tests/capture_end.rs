@@ -375,3 +375,84 @@ fn a_view_set_while_capturing_stays_when_the_capture_ends() {
     let c = summary(&mut e, &id);
     assert_eq!((&c["view"]["from"], &c["view"]["to"]), (&json!(100), &json!(900)), "{c}");
 }
+
+/// Runs a command as an agent, whose view changes are in the history (the person's are not).
+fn agent(e: &mut Engine, command: &str, input: Value) -> Value {
+    e.execute(&Actor::Agent("test".into()), &Invocation { command: command.into(), input })
+        .unwrap_or_else(|x| panic!("{command}: {}", x.message))
+}
+
+/// A capture that runs until it is stopped, with some data already.
+fn running(e: &mut Engine) -> String {
+    configure(e, "synthetic/mix", 1 << 52);
+    let o = run(e, "capture.start", json!({ "device": "synthetic/mix", "wait": false }));
+    let id = o["id"].as_str().unwrap().to_string();
+    some_data(e, &id);
+    id
+}
+
+fn range(e: &mut Engine, id: &str) -> (u64, u64) {
+    let c = summary(e, id);
+    (c["view"]["from"].as_u64().unwrap(), c["view"]["to"].as_u64().unwrap())
+}
+
+fn whole(e: &mut Engine, id: &str) -> (u64, u64) {
+    (0, summary(e, id)["sampleCount"].as_u64().unwrap())
+}
+
+fn stop(e: &mut Engine) {
+    run(e, "capture.stop", json!({ "device": "synthetic/mix" }));
+}
+
+#[test]
+fn undoing_a_view_set_while_capturing_after_the_end_shows_the_whole_capture() {
+    // issue #523: the view the capture began with came back, mostly "0 s to 0 s"
+    let mut e = engine();
+    let id = running(&mut e);
+    agent(&mut e, "view.set", json!({ "capture": id, "from": 100, "to": 900 }));
+    stop(&mut e);
+    agent(&mut e, "history.undo", json!({}));
+    assert_eq!(range(&mut e, &id), whole(&mut e, &id));
+    agent(&mut e, "history.redo", json!({}));
+    assert_eq!(range(&mut e, &id), (100, 900));
+    agent(&mut e, "history.undo", json!({}));
+    assert_eq!(range(&mut e, &id), whole(&mut e, &id));
+}
+
+#[test]
+fn undoing_a_view_set_while_capturing_during_it_shows_what_there_is_and_still_ends_whole() {
+    let mut e = engine();
+    let id = running(&mut e);
+    agent(&mut e, "view.set", json!({ "capture": id, "from": 100, "to": 900 }));
+    agent(&mut e, "history.undo", json!({}));
+    assert_eq!(range(&mut e, &id), whole(&mut e, &id));
+    // nobody's view again: the end shows all of it
+    stop(&mut e);
+    assert_eq!(range(&mut e, &id), whole(&mut e, &id));
+}
+
+#[test]
+fn a_view_redone_while_capturing_stays_and_can_be_undone_after_the_end() {
+    let mut e = engine();
+    let id = running(&mut e);
+    agent(&mut e, "view.set", json!({ "capture": id, "from": 100, "to": 900 }));
+    agent(&mut e, "history.undo", json!({}));
+    agent(&mut e, "history.redo", json!({}));
+    assert_eq!(range(&mut e, &id), (100, 900));
+    stop(&mut e);
+    assert_eq!(range(&mut e, &id), (100, 900));
+    agent(&mut e, "history.undo", json!({}));
+    assert_eq!(range(&mut e, &id), whole(&mut e, &id));
+}
+
+#[test]
+fn undo_brings_back_a_view_someone_set_while_capturing_exactly() {
+    let mut e = engine();
+    let id = running(&mut e);
+    run(&mut e, "view.set", json!({ "capture": id, "from": 10, "to": 500 }));
+    agent(&mut e, "view.set", json!({ "capture": id, "from": 100, "to": 900 }));
+    agent(&mut e, "history.undo", json!({}));
+    assert_eq!(range(&mut e, &id), (10, 500));
+    stop(&mut e);
+    assert_eq!(range(&mut e, &id), (10, 500));
+}
