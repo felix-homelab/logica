@@ -14,7 +14,7 @@
     "test": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && node --test \"test/*.test.mjs\""
   },
   "devDependencies": {
-    "json-schema-to-typescript": "^16.0.0",
+    "json-schema-to-typescript": "^17.0.2",
     "typescript": "^7.1.2"
   }
 }
