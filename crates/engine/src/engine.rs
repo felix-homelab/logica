@@ -15,7 +15,7 @@ use logica_core::Sample;
 use logica_core::capture::{
     CaptureMeta, CaptureState, ChannelInfo, LimitReached, LimitResource, Note, NoteLevel, Source, whole,
 };
-use logica_core::store::{CaptureStore, DEFAULT_CACHE_BUDGET};
+use logica_core::store::{CHUNK_SAMPLES, CaptureStore, DEFAULT_CACHE_BUDGET};
 use logica_device::{Device, Output, OutputQueue, RunOutcome, StopSignal, VirtualDriver};
 use logica_protocols::Registry;
 use logica_protocols::protocol::Protocol;
@@ -186,6 +186,8 @@ pub struct OpenDevice {
     pub output_queue: Option<OutputQueue>,
     /// The inputs the analyser holds HIGH (`cmd::held`); `None` when the device cannot tell.
     pub held: Option<Vec<u32>>,
+    /// The trigger that Logica looks for in the next capture (#508).
+    pub(crate) wanted: Option<crate::search::Wanted>,
 }
 
 /// How long the end of a capture waits for its decoders. Those that need longer go on with every
@@ -245,6 +247,8 @@ pub struct Running {
     pub limit: Option<LimitReached>,
     /// A ring capture: how much of the newest part it keeps.
     pub(crate) keep: Option<crate::cmd::devices::CaptureKeep>,
+    /// The trigger its intake looks for, which then says what is kept.
+    pub(crate) wanted: Option<crate::search::Wanted>,
     /// The view the capture was given when it began, or by an undo back to it, as `(from, to)`.
     /// If it still has it when it ends, nobody has set one, and it then shows all that is kept.
     pub(crate) opened: Option<(Sample, Sample)>,
@@ -533,6 +537,7 @@ impl Engine {
                 hidden: Default::default(),
                 whole_packets: None,
                 gaps: Default::default(),
+                trigger_lost: None,
                 // a capture from a device exists nowhere else; an opened file is on disk
                 unsaved,
             },
@@ -912,7 +917,9 @@ impl Engine {
                 self.live_begin(r, channels, *view, sample_rate_hz)
             }
             (News::Note(n), Some(c)) => c.meta.notes.push(n),
-            (News::Trigger(at), Some(c)) => c.meta.trigger = Some(at),
+            (News::Trigger(fired), Some(c)) => {
+                (c.meta.trigger, c.trigger_lost) = (Some(fired.at), fired.lost)
+            }
             (News::Gap { at, samples }, Some(c)) => c.gaps.add(at, samples),
             (News::Note(_) | News::Trigger(_) | News::Gap { .. }, None) => {}
             (News::Failed(why), _) => r.failed = Some(why),
@@ -930,9 +937,18 @@ impl Engine {
                 self.changed();
             }
             (News::Limit { .. }, _) => {}
-            (News::Captured(store), c) => {
+            (News::Captured { mut store, cut }, c) => {
                 r.stored = true;
                 if let Some(c) = c {
+                    // before a decoder reads on
+                    if let Some(end) = cut {
+                        if let Err(e) = store.finish_cut(end) {
+                            let message = format!("The capture is longer than asked for: {e}");
+                            c.meta.notes.push(Note { level: NoteLevel::Warning, message });
+                        } else {
+                            c.gaps.end_at(end);
+                        }
+                    }
                     c.show(*store);
                 }
             }
@@ -980,31 +996,45 @@ impl Engine {
         }
         self.add_capture(r.capture.clone(), meta, store, None, false);
         r.opened = self.captures.get(&r.capture).map(|c| (c.view.from, c.view.to));
-        if let (Some(k), Ok(c)) = (&r.keep, self.capture_mut(&r.capture)) {
-            let on = k.whole_packets.unwrap_or(false);
+        if (r.keep.is_some() || r.wanted.is_some())
+            && let Ok(c) = self.capture_mut(&r.capture)
+        {
+            let on = r.keep.as_ref().and_then(|k| k.whole_packets).unwrap_or(false);
             c.whole_packets = Some(crate::starts::WholePackets { on, starts: Vec::new() });
         }
         r.begun = true;
         self.changed();
     }
 
-    /// A ring capture: drops the oldest chunks beyond what `r` keeps, with the decoded frames that
-    /// began in them and analog points that came from them only. Called after the decoders took in
-    /// everything.
+    /// A ring capture, or one whose trigger Logica looks for: drops the oldest chunks beyond what `r`
+    /// keeps, with the decoded frames that began in them and analog points that came from them only.
+    /// Called after the decoders took in everything.
     ///
     /// Decoders slower than the capture hold back what they have yet to read, up to as much again as
     /// is kept. Further behind they stop, so that the capture stays within bounds; the part kept is
     /// decoded anew when it ends. Once it `ended` nothing is held back.
+    ///
+    /// While a trigger is looked for, only its intake knows what is still needed, as the trigger can
+    /// have fired in samples that this side has not seen.
     fn ring(&mut self, r: &Running, ended: bool) {
-        let (Some(keep), Some(c)) = (&r.keep, self.captures.get_mut(&r.capture)) else { return };
+        let Some(c) = self.captures.get_mut(&r.capture) else { return };
         let count = c.store.sample_count();
-        let mut from = keep.first_by_seconds(c.meta.sample_rate_hz, count);
-        if let Some(mb) = keep.megabytes {
-            from = from.max(c.store.keep_bytes_from(mb.saturating_mul(1_000_000)));
-        }
+        // at least what decoders may be behind by
+        let mut spare = 0;
+        let from = if r.wanted.is_some() {
+            // next to nothing may be asked for, but whole chunks are dropped
+            spare = CHUNK_SAMPLES;
+            r.intake.free_to().min(count)
+        } else if let Some(keep) = &r.keep {
+            let from = keep.first_by_seconds(c.meta.sample_rate_hz, count);
+            let bytes = keep.megabytes.map(|mb| c.store.keep_bytes_from(mb.saturating_mul(1_000_000)));
+            from.max(bytes.unwrap_or(0))
+        } else {
+            return;
+        };
         let before = c.store.first_sample();
         let mut stopped = Vec::new();
-        let least = if ended { 0 } else { from.saturating_sub(count - from) };
+        let least = if ended { 0 } else { from.saturating_sub((count - from).max(spare)) };
         if c.decoded_to() < least {
             let rate = c.meta.sample_rate_hz;
             let note = |at: Sample| {
@@ -1228,7 +1258,12 @@ impl Engine {
         match result {
             Ok(outcome) => {
                 let failed = r.failed.clone();
-                self.end_live(rest, wait, Some(outcome.samples), outcome.stopped, failed, r.limit.clone());
+                let c = self.captures.get(&r.capture);
+                // the intake stopped the device once all was there that was to follow the trigger
+                let stopped = outcome.stopped && !c.is_some_and(|c| c.store.is_finished());
+                let end = r.wanted.as_ref().and_then(|w| w.end(c?.meta.trigger?));
+                let samples = outcome.samples.min(end.unwrap_or(Sample::MAX));
+                self.end_live(rest, wait, Some(samples), stopped, failed, r.limit.clone());
                 self.show_whole(&r.capture, r.opened);
                 // after the capture is said to be done, as a look takes a moment
                 crate::cmd::held::after_capture(self, &r.capture, &r.devices);
@@ -1273,12 +1308,14 @@ impl Engine {
             return;
         };
         let have = c.store.sample_count();
-        let end = if failed.is_some() { have } else { samples.unwrap_or(have).max(have) };
+        // one that had all that was to follow its trigger is finished there already
+        let cut = c.store.is_finished();
+        let end = if failed.is_some() || cut { have } else { samples.unwrap_or(have).max(have) };
         // said here and nowhere else, as only here it is known whether anything is kept
         let failed = failed.map(|why| failure_said(&why, end > 0));
         // a channel that ran ahead of the others when the capture failed is cut back to where
         // they all end, so the capture is finished, readable and saveable
-        if let Err(e) = c.store.finish_cut(end) {
+        if !cut && let Err(e) = c.store.finish_cut(end) {
             c.meta.notes.push(Note {
                 level: NoteLevel::Warning,
                 message: format!("The capture could not be finished: {e}."),

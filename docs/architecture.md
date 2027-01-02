@@ -328,7 +328,8 @@ is offset 0, and every chunk can be read on its own.
 ### The trigger (#508)
 
 `core::trigger` looks for a trigger in the store while the samples come in, for a capture whose
-trigger Logica looks for instead of the analyser. The engine does not use it yet.
+trigger Logica looks for instead of the analyser. The engine has the search in the capture's intake
+(`search.rs`, below), but no command can ask for it yet.
 
 A rule is 1 to 16 steps. One meaning holds for every analyser:
 
@@ -342,8 +343,29 @@ A rule is 1 to 16 steps. One meaning holds for every analyser:
 A search goes through the store once, in as many looks as the samples take to come, and says from
 which sample on nothing may be dropped yet. It finds the first trigger from a given sample on; the
 next one is another search from the sample after. A stretch of lost samples holds its levels, so
-nothing fires in it, and a change during it is an edge on the first sample after it. If the store
+no edge fires in it, and a change during it is an edge on the first sample after it. If the store
 dropped samples before they were looked at, the search fails instead of passing over them.
+
+In a running capture:
+
+- **The intake looks after each delivery**, on its own thread, so no command holds the search up.
+  While it waits, the capture keeps the time asked for before the trigger and drops older chunks, as
+  a ring capture does. A trigger that comes sooner starts the capture with what there is.
+- **The intake alone says what may be dropped**: what is further before the first sample the trigger
+  can still be at than was asked for, and nothing more once it fired. The engine drops no more than
+  that, since the trigger can have fired in samples it has not seen yet. While a command holds the
+  engine up nothing is dropped, so the capture takes more memory or disk for that long and loses
+  nothing; the capture guard still looks. Decoders may be behind by as much as is kept, or by one
+  chunk if that is more.
+- **The length counts from the trigger.** With its last sample there, the intake hands the store over
+  as done and stops the device, which can take a moment longer; no view goes past the end. The engine
+  cuts the store there when it gets it, before a decoder reads on, and the capture is complete. The
+  intake does not cut it itself: a command may be reading an older view, and a cut takes the chunks
+  that are not in the file yet from it. Stopped before the trigger, or ended by its device, the
+  capture holds the newest part and has no trigger.
+- **A trigger in lost samples or right after them** carries them (`trigger_lost`): what fired it may
+  have happened in them. In a capture of several devices only those count that were lost by a device
+  with a channel in the rule.
 
 ### Level of detail
 
@@ -460,8 +482,8 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   ([ADR 0024](adr/0024-the-intake-owns-a-running-captures-store.md)). The bound (64 MiB of data in flight,
   not a count of messages) holds memory steady: a device faster than the intake waits.
 - **No command holds up the intake**: it never needs the engine's lock. The engine gets a view of the store at most
-  every 20 ms and the rest as messages in order (begun, notes, trigger, gaps, failed, a limit reached, ended),
-  and takes both in when it polls: before every command, and 2 ms after the last poll while a capture
+  every 20 ms and the rest as messages in order (begun, notes, trigger, gaps, failed, a limit reached,
+  the capture is done, the device is done), and takes both in when it polls: before every command, and 2 ms after the last poll while a capture
   runs. The capture is in the session from its first block, in the state `capturing`, so it can be
   drawn, measured and decoded while it grows. A command sees the capture as it was when it began.
 - **Live decoders run in the poll**, 25 ms at a time so that commands get their turn. Decoders slower than
@@ -550,8 +572,8 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   sign of a loss. The engine keeps the gaps with the capture (`gaps.rs`), of a ring capture those in
   the part it keeps, with a count for the whole capture; they take memory that the capture guard
   counts. In a capture of several devices they are the gaps of all of them, on the capture's clock;
-  which device lost the samples is not said. Nothing outside the engine shows them yet, and a file
-  holds only the notes.
+  the merger says with each which channels it is on, and only the search for a
+  trigger uses that. Nothing outside the engine shows them yet, and a file holds only the notes.
 - Measured throughput is in [development/benchmarks.md](development/benchmarks.md). Packed-sample
   ingest is single-threaded. It takes the samples a block of 4096 at a time: one pass finds the
   channels that change in the block, and only their bits are gathered into words and stored as a
