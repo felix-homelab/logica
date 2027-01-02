@@ -51,6 +51,11 @@ const ON_ITS_WAY: u32 = 16 * TICKS_PER_US;
 /// one that the host has stopped in the middle.
 const WHOLE_STANDS: u32 = 5 * TICKS_PER_US;
 const PART_STANDS: u32 = 50 * TICKS_PER_US;
+/// What a packet takes on the wire, and from when until when after all of them [`Burst::chase`] waits
+/// for a burst's end. On the analyser it came 2.3 µs after them on average
+/// (`firmware/usb3-research.md`).
+const PACKET_TICKS: u32 = 34;
+const SOON: core::ops::Range<u32> = TICKS_PER_US / 2..6 * TICKS_PER_US;
 
 /// The part of an endpoint's control register that holds its sequence number: kept when the
 /// rest is cleared.
@@ -109,6 +114,17 @@ pub fn acknowledge(block: &mut impl Block, event: Event) -> bool {
 #[inline(always)]
 pub const fn moved(now: u32, armed: u32) -> u32 {
     now.wrapping_sub(armed) & 0x1F
+}
+
+/// What [`Burst::chase`] came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chase {
+    /// The burst has not ended, or another endpoint has an event.
+    NotYet,
+    /// The burst has gone whole, seen at this reading of the timer, and the next one is armed.
+    Followed(u32),
+    /// It has ended otherwise, and its event is acknowledged: the usual way goes on from here.
+    Ended,
 }
 
 /// The stream's burst that is armed, as far as its events are concerned.
@@ -220,6 +236,50 @@ impl Burst {
         block.set_control(Event::STREAM, (control & SEQUENCE) | SEND | (packets << 16));
         self.acknowledge(block);
         block.tell(STREAM_READY | (packets << 6));
+        self.followed(block, control, base, packets);
+    }
+
+    /// Whether the burst is about to end, or should have a moment ago.
+    #[inline(always)]
+    pub fn ends_soon(&self, block: &mut impl Block) -> bool {
+        let after = block.since(self.armed).wrapping_sub(self.waiting * PACKET_TICKS);
+        self.waiting != 0 && SOON.contains(&after)
+    }
+
+    /// Looks at nothing but the burst while it is about to end, and arms the next one, of `packets`
+    /// packets from `base` on, as soon as it may: `least` ticks after the end and once the register is
+    /// steady ([`Self::steady`]). The event is acknowledged in that time, right after the look that
+    /// names it, so only three writes are left until the host is told.
+    #[inline(always)]
+    pub fn chase(&mut self, block: &mut impl Block, base: u32, packets: u32, least: u32) -> Chase {
+        loop {
+            let status = block.status();
+            if Event::STREAM.is_named_by(status) {
+                break;
+            }
+            if status & TRANSACTION != 0 || !self.ends_soon(block) {
+                return Chase::NotYet;
+            }
+        }
+        block.clear();
+        let noticed = block.now();
+        let first = block.control(Event::STREAM);
+        let steady = self.steady(block, first, noticed, least);
+        let Some(control) = steady.filter(|&control| self.is_whole(control)) else { return Chase::Ended };
+        block.point(Event::STREAM, base);
+        block.set_control(Event::STREAM, (control & SEQUENCE) | SEND | (packets << 16));
+        block.tell(STREAM_READY | (packets << 6));
+        self.followed(block, control, base, packets);
+        // the burst just armed cannot have ended yet, so an event that stands is an older one
+        if block.status() & TRANSACTION != 0 {
+            self.repeats = true;
+            self.crossed = self.crossed.wrapping_add(1);
+        }
+        Chase::Followed(noticed)
+    }
+
+    #[inline(always)]
+    fn followed(&mut self, block: &mut impl Block, control: u32, base: u32, packets: u32) {
         self.armed = block.now();
         self.base = base;
         self.sequence = (control >> 21) & 0x1F;

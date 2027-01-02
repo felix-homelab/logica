@@ -23,11 +23,13 @@ use logica_dla_firmware::commands::{
 };
 use logica_dla_firmware::doubt::{Buffers, Doubt, Verdict};
 use logica_dla_firmware::events::{
-    Again, Aside, Block, Burst, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION, acknowledge,
+    Again, Aside, Block, Burst, Chase, Event, LOOK_US, Later, SEQUENCE, TICKS_PER_US, TRANSACTION,
+    acknowledge,
 };
 use logica_dla_firmware::failure::{
-    self, Asked, BETWEEN_BURSTS, HEAD_WORDS, HELD_LOOKS_AGAIN, NO_SEARCH, READY_GAP_US, REPLY_LEFT_MS,
-    RESTARTS_SILENT, Reason, SPACED_READY, SideState, State, Step, StreamMet, StreamState, UNARMED_MS,
+    self, Asked, BETWEEN_BURSTS, HEAD_WORDS, HELD_LOOKS_AGAIN, NO_SEARCH, QUICK_RELAY, READY_GAP_US,
+    REPLY_LEFT_MS, RESTARTS_SILENT, Reason, SPACED_READY, SideState, State, Step, StreamMet, StreamState,
+    UNARMED_MS,
 };
 use logica_dla_firmware::hspi::{SC_NUMBER, SC_TOGGLE};
 use logica_dla_firmware::link::{Host, Seen};
@@ -325,7 +327,7 @@ fn endpoint0(
         let answer = match crate::serial().usb3(&setup) {
             Answer::Data(data) => Control::Data(data),
             Answer::Stall => Control::Stall,
-            Answer::Other => control(&setup, state.configuration),
+            Answer::Other => control(&setup, state.configuration, failures().behaviour()),
         };
         match answer {
             Control::Data(data) => {
@@ -1141,8 +1143,13 @@ impl Port {
     #[inline(never)]
     pub fn serve_stream(&mut self) {
         let search = self.behaviour & NO_SEARCH == 0;
+        let quick = self.behaviour & QUICK_RELAY != 0;
         let mut armed = false;
         for look in 0..STREAM_LOOKS {
+            if quick && self.chase_burst() {
+                armed = true;
+                continue;
+            }
             let Some(stream) = &mut self.stream else { return };
             if stream.burst.waiting == 0 && self.later.any() {
                 // what waited for the burst's end comes before the next one
@@ -1179,6 +1186,36 @@ impl Port {
             }
             if armed || status & TRANSACTION != 0 {
                 return;
+            }
+        }
+    }
+
+    /// With [`QUICK_RELAY`]: when a relay's burst is about to end and the one after it is in the ring
+    /// with more behind it, waits for that end alone and answers it. Everything the next arming needs
+    /// is worked out before. Returns whether the burst ended.
+    #[unsafe(link_section = ".data.stream")]
+    #[inline(never)]
+    fn chase_burst(&mut self) -> bool {
+        let Some(stream) = &mut self.stream else { return false };
+        let Some(relay) = &mut stream.relay else { return false };
+        let Some(slot) = relay.ring.burst_after_in_reserve() else { return false };
+        let another = stream.left.is_none_or(|left| left > 1);
+        if !another || self.later.any() || !stream.burst.ends_soon(&mut Registers) {
+            return false;
+        }
+        let armed = stream.burst.armed;
+        let (base, packets) = (slot_address(slot), stream.packets);
+        match stream.burst.chase(&mut Registers, base, packets, stream.arm_ticks) {
+            Chase::NotYet => false,
+            Chase::Followed(noticed) => {
+                relay.ring.burst_taken();
+                stream.quick = stream.quick.wrapping_add(1);
+                stream.followed(armed, noticed);
+                true
+            }
+            Chase::Ended => {
+                self.stream_event(false);
+                true
             }
         }
     }

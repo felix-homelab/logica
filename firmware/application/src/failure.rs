@@ -33,8 +33,22 @@ pub const HELD_LOOKS_AGAIN: u8 = 0x08;
 /// The firmware starts its USB 3 block again when something waits for the host and nothing was
 /// heard on any endpoint for [`crate::stall::SILENT_MS`].
 pub const RESTARTS_SILENT: u8 = 0x10;
+/// A relay that has frames in reserve looks at nothing but its burst when that is about to end, with
+/// the next one worked out before ([`crate::events::Burst::chase`], #532).
+pub const QUICK_RELAY: u8 = 0x20;
+/// The stream's endpoint is announced with bursts of this many packets, which is what a stream is then
+/// to use, and not with [`crate::usb3_control::STREAM_BURST`]. The host reads that when USB 3 starts.
+pub const ANNOUNCES_4: u8 = 0x40;
+pub const ANNOUNCES_5: u8 = 0x80;
 /// Every behaviour there is.
-pub const BEHAVIOURS: u8 = NO_SEARCH | BETWEEN_BURSTS | SPACED_READY | HELD_LOOKS_AGAIN | RESTARTS_SILENT;
+pub const BEHAVIOURS: u8 = NO_SEARCH
+    | BETWEEN_BURSTS
+    | SPACED_READY
+    | HELD_LOOKS_AGAIN
+    | RESTARTS_SILENT
+    | QUICK_RELAY
+    | ANNOUNCES_4
+    | ANNOUNCES_5;
 pub const READY_GAP_US: u32 = 2;
 /// With [`BETWEEN_BURSTS`], an event waits this long at most: a burst nobody takes would
 /// otherwise keep out the command that ends its stream.
@@ -407,13 +421,14 @@ impl Recorder {
         self.beat.behaviour.to_le_bytes()[0] & BEHAVIOURS
     }
 
-    /// Switches exactly these on. `false`, and nothing changes, when there is no such one.
+    /// Switches exactly these on. `false`, and nothing changes, when two of them exclude each other.
     pub fn set_behaviour(&mut self, behaviour: u8) -> bool {
-        let known = behaviour & !BEHAVIOURS == 0;
-        if known {
+        let both = ANNOUNCES_4 | ANNOUNCES_5;
+        let fits = behaviour & both != both;
+        if fits {
             self.beat.behaviour = behaviour.into();
         }
-        known
+        fits
     }
 
     fn last(&self) -> usize {
