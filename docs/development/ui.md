@@ -361,7 +361,9 @@ Learned with the first window and kept:
   restarts it (with a growing delay, a few times at most), calls waiting on it are answered with
   the reason, and the window offers to open the files again.
 - Unsaved work is protected: the engine knows which captures have unsaved changes; closing such a
-  capture or quitting asks first.
+  capture or quitting asks first. A capture that is still running when the app quits is stopped,
+  kept and listed under Recent ([architecture.md](../architecture.md#quitting)), and the question
+  says so.
 - Each part of the window reads again only on the events that concern it.
 - Error boundaries per region, and a log file in the data folder for the main process, the engine
   process and the window.

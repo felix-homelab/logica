@@ -13,6 +13,7 @@ import {
   MessageChannelMain,
   nativeTheme,
   net,
+  powerMonitor,
   protocol,
   screen,
   shell,
@@ -26,6 +27,7 @@ import { DOWNLOADED, type Download } from './released';
 import { getter, Refused, RELEASES, SIGNER } from './releases';
 import { createChecker } from './updatecheck';
 import * as log from './log';
+import { clearRingLeftovers } from './workfiles';
 import { afterExit, restorable, type EngineState, type WindowState } from './policy';
 import * as settingsFile from './settings';
 import type { Settings } from './settings';
@@ -74,6 +76,19 @@ let engineState: EngineState = { state: 'starting' };
 let restarts = 0;
 const crashes: number[] = [];
 let quitting = false;
+/** Whether a firmware update is being written; quitting asks first. */
+let writingFirmware = false;
+/** The engine's orderly end under way, and whether it is over. */
+let ending: Promise<void> | undefined;
+let ended = false;
+// how long the engine has to close the devices, and how long main waits for that before it ends
+// the engine anyway. While a file is saved it waits as long as that takes, and says so after a
+// moment; the person can close that window
+const END_LIMIT_MS = 2500;
+const END_WAIT_MS = 3000;
+const SAVING_SHOWN_AFTER_MS = 500;
+/** The captures the person was told are kept. */
+let promised: string[] = [];
 let main: BrowserWindow | undefined;
 /** Windows whose page has loaded: they get an engine port whenever an engine is ready. */
 const loaded = new Set<BrowserWindow>();
@@ -166,8 +181,10 @@ function startEngine(): void {
   engine = child;
   child.stdout?.on('data', (d: Buffer) => log.write('info', 'engine', d.toString()));
   child.stderr?.on('data', (d: Buffer) => log.write('error', 'engine', d.toString()));
-  child.on('message', (m: { type?: string; port?: number; error?: string; message?: string }) => {
-    if (m.type === 'ready') {
+  child.on('message', (m: { type?: string; port?: number; error?: string; message?: string; writing?: boolean }) => {
+    if (m.type === 'writing') {
+      writingFirmware = m.writing === true;
+    } else if (m.type === 'ready') {
       for (const file of downloads.values()) child.postMessage({ type: 'downloaded', file });
       setEngineState({ state: 'running', restarts });
       for (const w of loaded) connect(w);
@@ -182,6 +199,7 @@ function startEngine(): void {
   });
   child.on('exit', (code) => {
     if (engine === child) engine = undefined;
+    writingFirmware = false;
     if (quitting) return;
     mcpPort = null;
     broadcast('logica:mcp', { port: null, error: null });
@@ -274,19 +292,20 @@ function saveWindowState(win: BrowserWindow): void {
   }
 }
 
-/** Asks the window which captures have unsaved changes (an empty list if it does not answer). */
-function unsavedTitles(win: BrowserWindow): Promise<string[]> {
+/** Asks the window which captures have unsaved changes (nothing if it does not answer). */
+function unsavedCaptures(win: BrowserWindow): Promise<{ titles: string[]; capturing: string[] }> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       ipcMain.removeListener('logica:unsaved', reply);
       log.write('warn', 'main', 'The window did not say whether there are unsaved changes; closing.');
-      resolve([]);
+      resolve({ titles: [], capturing: [] });
     }, 1500);
-    const reply = (e: Electron.IpcMainEvent, titles: unknown) => {
+    const reply = (e: Electron.IpcMainEvent, titles: unknown, capturing: unknown) => {
       if (e.sender !== win.webContents) return;
       clearTimeout(timer);
       ipcMain.removeListener('logica:unsaved', reply);
-      resolve(Array.isArray(titles) ? titles.filter((t): t is string => typeof t === 'string') : []);
+      const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string') : []);
+      resolve({ titles: strings(titles), capturing: strings(capturing) });
     };
     ipcMain.on('logica:unsaved', reply);
     win.webContents.send('logica:before-close');
@@ -327,7 +346,22 @@ function createMain(): void {
     saveWindowState(win);
     if (confirmed || smoke) return;
     e.preventDefault();
-    void unsavedTitles(win).then((titles) => {
+    if (writingFirmware) {
+      const choice = dialog.showMessageBoxSync(win, {
+        type: 'warning',
+        buttons: ['Keep writing', 'Quit anyway'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Firmware is being written.',
+        detail: 'Quitting now cuts the update off, and the analyser then needs it written again before it works. Wait until the update is done.',
+      });
+      if (choice === 0) {
+        quitting = false;
+        return;
+      }
+    }
+    void unsavedCaptures(win).then(({ titles, capturing }) => {
+      promised = capturing;
       if (titles.length > 0) {
         const choice = dialog.showMessageBoxSync(win, {
           type: 'warning',
@@ -335,16 +369,22 @@ function createMain(): void {
           defaultId: 1,
           cancelId: 1,
           message: titles.length === 1 ? 'A capture has unsaved changes.' : `${titles.length} captures have unsaved changes.`,
-          detail: `${titles.join('\n')}\n\nRecordings, decoders, markers and names since the last save are lost when Logica closes.`,
+          detail: `${titles.join('\n')}\n\nRecordings, decoders, markers and names since the last save are lost when Logica closes. A capture that is still running is stopped and kept: it is under Recent at the next start.`,
         });
         if (choice !== 0) {
           quitting = false;
+          promised = [];
           return;
         }
       }
       confirmed = true;
       win.close();
     });
+  });
+  // Windows shutting down or logging off closes no window: the engine ends in the time it gets
+  win.on('session-end', () => {
+    quitting = true;
+    void endEngine();
   });
   win.on('closed', () => {
     main = undefined;
@@ -521,10 +561,115 @@ app.on('before-quit', () => {
   quitting = true;
 });
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => {
+/** Adds the captures the engine kept, now or when the app last quit, to Recent. */
+function listKept(): void {
+  const files = settingsFile.unlistedKept(join(dataDir(), 'captures', 'kept'));
+  if (files.length === 0) return;
+  setSettings(files.reduce((s, f) => settingsFile.withRecent(s, f), settings));
+  settingsFile.markListed(files);
+}
+
+/** Says that a file is being saved; closing it gives the file up. */
+function savingWindow(giveUp: () => void): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 440,
+    height: 160,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    title: 'Logica',
+    icon: windowIcon(),
+    webPreferences: { sandbox: true },
+  });
+  win.setMenu(null);
+  secure(win);
+  // quitting again closes no window that saves; closing it by hand does
+  let quitAgain = false;
+  const quit = (): void => {
+    quitAgain = true;
+  };
+  app.on('before-quit', quit);
+  win.on('close', (e) => {
+    if (quitAgain) e.preventDefault();
+    quitAgain = false;
+  });
+  win.on('closed', () => {
+    app.removeListener('before-quit', quit);
+    giveUp();
+  });
+  const page =
+    '<!doctype html><meta charset="utf-8"><title>Logica</title><body style="font:14px system-ui;margin:24px;color-scheme:light dark">' +
+    '<p role="status">Saving the capture…</p><p>Logica closes when it is saved, which takes a while for a large one. Closing this window quits without saving it.</p>';
+  void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
+  return win;
+}
+
+/**
+ * Lets the engine stop captures, switch outputs off and close the analysers, then save what was
+ * captured (docs/architecture.md, "Quitting"), and ends its process. A device that does not
+ * answer gets END_WAIT_MS; saving a file is waited for.
+ */
+function endEngine(): Promise<void> {
+  return (ending ??= new Promise<void>((resolve) => {
+    const child = engine;
+    if (!child) return resolve();
+    let over = false;
+    let saving = false;
+    let shown: NodeJS.Timeout | undefined;
+    let notice: BrowserWindow | undefined;
+    const done = (lost: string[] = []): void => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      clearTimeout(shown);
+      child.kill();
+      listKept();
+      for (const why of lost) log.write('error', 'main', `While quitting: ${why}`);
+      if (lost.length > 0) dialog.showErrorBox('A file could not be saved', lost.join('\n'));
+      if (notice && !notice.isDestroyed()) notice.destroy();
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      log.write('warn', 'main', 'The engine did not end in time; its process is ended.');
+      done();
+    }, END_WAIT_MS);
+    // a file is being saved: no time limit, as a file cut off is lost; a window says why
+    const wait = (): void => {
+      if (over || saving) return;
+      saving = true;
+      clearTimeout(timer);
+      shown = setTimeout(() => {
+        notice = savingWindow(() => {
+          if (!over) log.write('warn', 'main', 'The person quit without waiting for the file to be saved.');
+          done();
+        });
+      }, SAVING_SHOWN_AFTER_MS);
+    };
+    child.once('exit', () => done(saving ? ['The engine stopped while a file was saved.'] : []));
+    child.on('message', (m: { type?: string; toKeep?: number; problems?: string[]; lost?: string[] }) => {
+      if (m.type === 'waiting') {
+        wait();
+      } else if (m.type === 'closed') {
+        for (const problem of m.problems ?? []) log.write('warn', 'main', `While quitting: ${problem}`);
+        if (m.toKeep) wait();
+      } else if (m.type === 'ended') {
+        done(m.lost);
+      }
+    });
+    child.postMessage({ type: 'shutdown', limitMs: END_LIMIT_MS, promised });
+  }));
+}
+
+// every way of quitting comes here, the windows closed already; quitting again changes nothing
+app.on('will-quit', (e) => {
   quitting = true;
-  engine?.postMessage({ type: 'mcp-stop' });
-  engine?.kill();
+  if (ended || !engine) return;
+  e.preventDefault();
+  void endEngine().then(() => {
+    ended = true;
+    app.quit();
+  });
 });
 
 /** Windows, and Linux as an AppImage, the only Linux format that can replace itself. */
@@ -584,10 +729,20 @@ ipcMain.handle('logica:download-firmware', async (_e, model: unknown): Promise<D
 });
 
 void app.whenReady().then(() => {
+  // macOS and Linux shutting down or logging out: quit as usual, so that the analysers are left idle
+  // (Electron passes an event its types leave out)
+  powerMonitor.on('shutdown', (...args: unknown[]) => {
+    (args[0] as { preventDefault?(): void } | undefined)?.preventDefault?.();
+    app.quit();
+  });
   log.init(join(dataDir(), 'logs'));
   log.write('info', 'main', `Logica ${app.getVersion()} starts (${process.platform} ${process.arch}, Electron ${process.versions.electron}).`);
   serveApp();
   settings = settingsFile.load(settingsPath());
+  // what was kept and not listed, as when the computer shut down meanwhile
+  listKept();
+  // only the one app with this data folder may remove working files; a smoke run takes no lock
+  if (!smoke && app.hasSingleInstanceLock()) clearRingLeftovers(join(dataDir(), 'captures'));
   applyTheme();
   recordInstall();
   buildMenu();

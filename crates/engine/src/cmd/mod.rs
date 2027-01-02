@@ -7,7 +7,7 @@ pub(crate) mod decoders;
 pub(crate) mod devices;
 mod edit;
 mod export;
-mod files;
+pub(crate) mod files;
 mod firmware;
 pub(crate) mod held;
 mod session;

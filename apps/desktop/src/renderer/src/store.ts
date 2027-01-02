@@ -442,7 +442,14 @@ export function connect(): () => void {
   window.addEventListener('error', onError);
   window.addEventListener('unhandledrejection', onRejection);
   // main asks before closing which captures would lose work
-  bridge().provideUnsaved(() => (get().session?.captures ?? []).filter((c) => c.unsaved).map((c) => c.title));
+  bridge().provideUnsaved(() => {
+    const unsaved = (get().session?.captures ?? []).filter((c) => c.unsaved);
+    return {
+      titles: unsaved.map((c) => (c.state === 'capturing' ? `${c.title} (capturing: it is stopped and kept)` : c.title)),
+      // what is said to be kept here is kept, also if it ends before the answer
+      capturing: unsaved.filter((c) => c.state === 'capturing').map((c) => c.id),
+    };
+  });
 
   refresh();
   const system = window.matchMedia('(prefers-color-scheme: dark)');

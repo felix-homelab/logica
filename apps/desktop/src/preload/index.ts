@@ -61,15 +61,15 @@ ipcRenderer.on('logica:engine', (_e, s: { state: string; reason?: string }) => {
 });
 
 // main asks before closing the window: which captures have unsaved changes?
-let unsavedProvider: (() => string[]) | undefined;
+let unsavedProvider: (() => { titles: string[]; capturing: string[] }) | undefined;
 ipcRenderer.on('logica:before-close', () => {
-  let titles: string[] = [];
+  let unsaved: { titles: string[]; capturing: string[] } = { titles: [], capturing: [] };
   try {
-    titles = unsavedProvider?.() ?? [];
+    unsaved = unsavedProvider?.() ?? unsaved;
   } catch {
-    titles = [];
+    // closing goes on without the question
   }
-  ipcRenderer.send('logica:unsaved', titles);
+  ipcRenderer.send('logica:unsaved', unsaved.titles, unsaved.capturing);
 });
 
 // Main may send before the page has subscribed: keep the latest value of each channel (and every
@@ -147,7 +147,7 @@ contextBridge.exposeInMainWorld('logica', {
   /** Writes to the app's log file (logs/logica.log). */
   log: (level: 'info' | 'warn' | 'error', message: string): void => ipcRenderer.send('logica:log', level, message),
   /** Tells main which captures have unsaved changes when it asks before closing. */
-  provideUnsaved: (f: () => string[]): void => {
+  provideUnsaved: (f: () => { titles: string[]; capturing: string[] }): void => {
     unsavedProvider = f;
   },
   onUpdate: (l: (u: { version: string }) => void) => on('logica:update', l),
