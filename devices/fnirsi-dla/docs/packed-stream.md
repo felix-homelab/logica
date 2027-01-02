@@ -757,7 +757,7 @@ The table is the settings frame's (above).
   keeps before the trigger's (#491). Firing there, block 0 holds the words from the capture's first
   on, fewer than 250, and block 1 still begins with the trigger's sample; index 0 is then the
   capture's sample (trigger's number modulo the samples in a word). Designs up to the DLA firmware
-  0.1.0 look from 250 times the samples in a word.
+  0.1.1 look from 250 times the samples in a word.
 
 ### The vectors
 

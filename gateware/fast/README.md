@@ -707,10 +707,12 @@ trigger fires. Then:
   fewer than 250 words before it: block 0 holds the words from the capture's first on (218 at the
   least), and what the driver shows before the trigger is shorter, by whole words, down to nothing.
   A condition that is already true when the capture begins is so marked at the first sample shown.
-  The driver needs no change for it: Logica 0.4.0 and 0.5.0 place such a capture right, except one
-  of fewer than 33 samples that fires there, whose mark is then at its first sample. Designs up to
-  the DLA firmware 0.1.0 look from 250 words on, so an earlier match can lie in the 32 samples.
-  Simulated ([`sim/early_tb.v`](sim/early_tb.v)), not yet run on a device.
+  Logica 0.4.0 and 0.5.0 place such a capture right, except one of fewer than 33 samples that
+  fires there, whose mark is then at its first sample; later versions place that one right too
+  (#510). Designs up to the DLA firmware 0.1.1 look from 250 words on, so an earlier match can lie
+  in the 32 samples. Simulated ([`sim/early_tb.v`](sim/early_tb.v)), and run on a DLA-32 Plus from
+  the bench on 2027-01-01: on a signal that never rests none of 4,471 captures in the six modes
+  showed an earlier match, where the design of 0.1.0 showed one in 1,942 of 4,858.
 - **Everything from there on is as in a capture without a trigger**: gap-free as long as the link,
   or the memory, takes it.
 - **A stop while it waits** gives the empty last block, number 0, alone. The status says which level

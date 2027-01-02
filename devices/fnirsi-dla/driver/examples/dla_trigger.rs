@@ -104,7 +104,7 @@ fn window(channels: usize, rate_hz: u64) -> (u64, u64) {
 }
 
 /// The sample `table` fires on in the pattern, looking from where the design begins to: the first
-/// of the samples kept before the window's end (designs after the DLA firmware 0.1.0).
+/// of the samples kept before the window's end (designs after the DLA firmware 0.1.1).
 fn fires_at(levels: &[TriggerLevel], from: u64) -> Option<u64> {
     let from = from.saturating_sub(KEPT_BEFORE);
     Reference::find(&table(levels), from, (0..FIRES_WITHIN).map(stream_pattern)).ok().flatten()

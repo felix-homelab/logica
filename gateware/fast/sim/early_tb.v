@@ -55,7 +55,7 @@ module early_tb;
     wire         fired;
     wire [15:0]  fired_at;
 `ifdef BEFORE_FIX
-    // the design up to firmware 0.1.0: looking from 250 words on
+    // the design up to firmware 0.1.1: looking from 250 words on
     fast_trigger trigger (
         .clk(clk), .active(active), .from(13'd8000 >> sample_bits), .count(kept),
         .samples(kept_samples), .table_at(table_at), .table_word(table_word),
