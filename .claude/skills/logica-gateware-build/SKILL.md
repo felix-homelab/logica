@@ -21,8 +21,9 @@ Nothing here is installed on a device by building. Loading a result is `logica-b
    (designs with one: fast, hear, inputs, memory, packer, stream; needs Icarus Verilog). To simulate on
    the server, `submit_build` or `create_upload_link` with `kind: "sim"`, `sim_files` (ordered
    Verilog paths or globs, testbench included), optional `sim_top`, `sim_pass_text`. It fails on a
-   compile error, `$error`, `$fatal` or a testbench that never calls `$finish`. The server image has
-   no cargo, so checks against the Rust reference decoder stay local.
+   compile error, `$error`, `$fatal` or a testbench that never calls `$finish`. The image for
+   simulations has no cargo, so checks against the Rust reference decoder stay local; they are also
+   three to four times faster here (`logica-verify`).
 4. **Build.** A design is built with its `build.tcl` under `gateware/<design>/` (a script path
    relative to the project root). Pushed commit: `submit_build`. Local, unpushed work: pack it with
    `tar -czf p.tar.gz --exclude=.git -C <folder> .`, `create_upload_link`, upload the archive, or

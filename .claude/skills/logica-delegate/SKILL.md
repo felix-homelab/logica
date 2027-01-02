@@ -11,7 +11,8 @@ can be short. Use a general agent only for something none of them covers.
 
 ## Limits
 
-- **At most five agents at once.** Independent work in parallel; dependent work in turn.
+- **At most ten agents at once.** That is a ceiling, not a target: only independent work runs in
+  parallel, dependent work in turn.
 - **Isolation:** every agent that edits files runs with `isolation: "worktree"`, never in the main
   checkout. Agents never touch `.claude/worktrees/` of others.
 - **Model:** Sonnet by default; Opus only for hard design work (`logica-architect`, a store or
@@ -20,6 +21,9 @@ can be short. Use a general agent only for something none of them covers.
 - Build with `-j 4` (`cargo build -j 4`, `cargo test -j 4`), or with `-j 2` when more than three
   agents run: they share one Mac (10 cores, 16 GB). **At the end the agent deletes its own
   worktree's `target` folder** (`rm -rf target` inside its worktree, never anywhere else).
+- **Build server:** a full Rust check before a push and the checks of the window can run there in the
+  cases `logica-verify` names ("On this Mac or on the build server"); builds after an edit stay here.
+  One full check at a time: it takes all 8 cores that runs get, and FPGA builds go first.
 
 ## Brief template
 
