@@ -471,9 +471,13 @@ pub trait Device: Send {
     fn held_inputs(&mut self) -> Result<Option<Vec<u32>>, DeviceError> {
         Ok(None)
     }
+    /// Whether [`Self::reload_fpga`] is something this device does at all.
+    fn can_reload(&self) -> bool {
+        false
+    }
     /// Loads the FPGA's design anew, which frees held inputs whose wires are off or LOW. Every
-    /// output is off afterwards and stays off; the threshold and settings are as before. Only for
-    /// a device whose [`Self::held_inputs`] says something; not while a capture runs.
+    /// output is off afterwards and stays off; the threshold and settings are as before. Only where
+    /// [`Self::can_reload`] says so; not while a capture runs.
     fn reload_fpga(&mut self) -> Result<(), DeviceError> {
         Err(DeviceError::new("Logica cannot reload this device's FPGA."))
     }

@@ -50,6 +50,13 @@ fn cannot_tell() -> CommandError {
     )
 }
 
+fn cannot_reload() -> CommandError {
+    err(
+        ErrorCode::InvalidInput,
+        "Logica cannot reload this device's FPGA; only an analyser with Logica's DLA firmware can be reloaded. Unplug it and plug it in again instead.",
+    )
+}
+
 /// Checks that the actor may use the device now, and that no capture has it.
 fn ready(e: &mut Engine, ctx: &Ctx, device: &str) -> Result<(), CommandError> {
     entry(e, device)?;
@@ -76,8 +83,10 @@ fn look(e: &mut Engine, device: &str) -> Result<Done, CommandError> {
             if drop_gone(e, device) {
                 return Err(err(ErrorCode::Failed, UNPLUGGED));
             }
-            keep(e, device, None);
-            Err(err(ErrorCode::Failed, why.0))
+            Err(err(
+                ErrorCode::Failed,
+                format!("The look for held inputs failed, so what was found before still stands. {why}"),
+            ))
         }
     }
 }
@@ -91,8 +100,8 @@ pub(crate) fn check(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, Com
 pub(crate) fn reload(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, CommandError> {
     ready(e, ctx, &i.device)?;
     let d = connected_device(e, &i.device)?;
-    if d.held.is_none() {
-        return Err(cannot_tell());
+    if !d.device.as_ref().is_some_and(|dev| dev.can_reload()) {
+        return Err(cannot_reload());
     }
     let reloaded = d.device.as_mut().map_or(Ok(()), |dev| dev.reload_fpga());
     read_outputs(d);
@@ -100,8 +109,10 @@ pub(crate) fn reload(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, Co
         if drop_gone(e, &i.device) {
             return Err(err(ErrorCode::Failed, UNPLUGGED));
         }
-        keep(e, &i.device, None);
-        return Err(err(ErrorCode::Failed, why.0));
+        return Err(err(
+            ErrorCode::Failed,
+            format!("The FPGA's reload failed; the inputs found held before are still listed. {why}"),
+        ));
     }
     look(e, &i.device)
 }

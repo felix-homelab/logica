@@ -27,6 +27,8 @@ struct Wires {
     mute: bool,
     /// Pulled out: every command to it fails.
     gone: bool,
+    /// Every look and reload fails, with the device still there.
+    fails: bool,
     looks: u32,
     reloads: u32,
 }
@@ -81,16 +83,25 @@ impl Device for Wired {
         if wires.gone {
             return Err(DeviceError::new("made up: the transfer failed"));
         }
+        if wires.fails {
+            return Err(DeviceError::new("made up: the design did not answer"));
+        }
         if wires.mute {
             return Ok(None);
         }
         wires.looks += 1;
         Ok(Some(wires.held.clone()))
     }
+    fn can_reload(&self) -> bool {
+        !self.wires.lock().unwrap().mute
+    }
     fn reload_fpga(&mut self) -> Result<(), DeviceError> {
         let mut wires = self.wires.lock().unwrap();
         if wires.gone {
             return Err(DeviceError::new("made up: the transfer failed"));
+        }
+        if wires.fails {
+            return Err(DeviceError::new("made up: the design did not load"));
         }
         wires.reloads += 1;
         // what is wired HIGH stays held, the rest is freed
@@ -232,9 +243,9 @@ fn a_device_that_cannot_tell_gets_no_claim() {
     let (mut e, wires) = engine(Wires { mute: true, high: vec![1], ..Wires::default() });
     capture(&mut e, &[1], &[]);
     assert_eq!((looks(&wires[0]), listed(&mut e, A)), (0, Value::Null));
-    for command in ["device.checkInputs", "device.reload"] {
+    for (command, why) in [("device.checkInputs", "cannot tell"), ("device.reload", "cannot reload")] {
         let error = try_run(&mut e, command, json!({ "device": A })).unwrap_err();
-        assert!(error.contains("cannot tell"), "{error}");
+        assert!(error.contains(why), "{error}");
     }
     assert_eq!(wires[0].lock().unwrap().reloads, 0);
 }
@@ -297,4 +308,17 @@ fn a_device_unplugged_during_a_look_or_a_reload_is_dropped_and_claims_nothing() 
         assert!(error.contains("unplugged"), "{error}");
         assert_eq!(listed(&mut e, A), Value::Null);
     }
+}
+
+#[test]
+fn a_failed_look_or_reload_keeps_what_was_found_and_the_reload_stays_possible() {
+    let (mut e, wires) = engine(Wires { held: vec![1], ..Wires::default() });
+    wires[0].lock().unwrap().fails = true;
+    for (command, why) in [("device.checkInputs", "look for held"), ("device.reload", "reload failed")] {
+        let error = try_run(&mut e, command, json!({ "device": A })).unwrap_err();
+        assert!(error.contains(why), "{error}");
+        assert_eq!(listed(&mut e, A), json!([1]));
+    }
+    wires[0].lock().unwrap().fails = false;
+    assert_eq!(try_run(&mut e, "device.reload", json!({ "device": A })).unwrap(), json!({ "held": [] }));
 }

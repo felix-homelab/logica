@@ -40,12 +40,12 @@ pub(super) fn sent(command: &[u8]) -> Result<(), DeviceError> {
     Ok(())
 }
 
-fn wait(time: Duration) {
+pub(super) fn wait(time: Duration) {
     LOG.with_borrow_mut(|log| log.push(Did::Waited(time)));
 }
 
 /// The waits since this was last asked, each checked to lie between the start and the relay.
-fn waits() -> Vec<Duration> {
+pub(super) fn waits() -> Vec<Duration> {
     let log = LOG.take();
     let mut waits = Vec::new();
     for (at, did) in log.iter().enumerate() {
