@@ -16,6 +16,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   request and load the FPGA anew, which frees the inputs whose wires are off or LOW and switches
   every output off. FNIRSI's firmware is not affected. (#516)
 
+### Changed
+
+- The computer takes and stores a busy signal of the DLA's packed stream about 1.5 times as
+  fast at 4 channels and 1 GS/s and the other rates where every sample is new: busy blocks are read
+  on two threads and go to the capture as samples, and the capture sums up a busy channel with less
+  work. (#515)
+
 ### Fixed
 
 - A triggered capture of 32 samples or fewer from a DLA with Logica's firmware holds the sample that
