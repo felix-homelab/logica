@@ -304,7 +304,7 @@ pub(crate) fn keep(e: &mut Engine, capture: &str, dir: &Path) -> Result<PathBuf,
         (partial.clone(), Some(partial))
     } else {
         lacap::save(&c.store, &c.meta, &session).map_err(|x| fail(x.to_string()))?;
-        (work, None)
+        (work.clone(), None)
     };
     // the note first: the file is never there without it
     let moved = std::fs::write(&note, b"").and_then(|()| std::fs::rename(&complete, &target));
@@ -315,7 +315,28 @@ pub(crate) fn keep(e: &mut Engine, capture: &str, dir: &Path) -> Result<PathBuf,
         }
         return Err(fail(x.to_string()));
     }
+    if e.rings.contains(capture) {
+        // kept as a copy: its working files, as large as the copy, have done their work
+        remove_segments(&work);
+    }
     Ok(target)
+}
+
+/// Removes a ring capture's working file and its segments, `c1.lacap`, `c1.lacap.1` and on.
+fn remove_segments(work: &Path) {
+    let (Some(dir), Some(name)) = (work.parent(), work.file_name()) else { return };
+    let prefix = format!("{}.", name.to_string_lossy());
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let other = entry.file_name();
+        let segment = other
+            .to_str()
+            .and_then(|n| n.strip_prefix(&prefix))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if segment {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let _ = std::fs::remove_file(work);
 }
 
 pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, CommandError> {

@@ -124,6 +124,12 @@ impl LogicaEngine {
         // the window confirms every output with the person; the engine refuses agents' output
         // commands and MCP does not offer them (ADR 0008)
         let shared = Shared::new(engine, true);
+        // the window's test of a quit while a file is saved
+        if let Some(ms) =
+            std::env::var("LOGICA_TEST_SLOW_SAVE").ok().and_then(|v| v.trim().parse::<u64>().ok())
+        {
+            shared.slow_writes(Duration::from_millis(ms.min(10_000)));
+        }
         let events = Arc::new(Mutex::new(shared.events()));
         LogicaEngine { shared, events, mcp: McpEndpoint::new(), work_dir }
     }
@@ -154,6 +160,13 @@ impl LogicaEngine {
             limit: Duration::from_millis(limit_ms.into()),
             promised,
         })
+    }
+
+    /// Whether a command is writing a file; [`Self::shutdown`] then takes as long as that does,
+    /// and the app is to say so instead of ending the process.
+    #[napi]
+    pub fn writing_files(&self) -> bool {
+        self.shared.is_writing_files()
     }
 
     /// The second step: saves those captures in `kept` in the working folder and resolves to

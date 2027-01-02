@@ -27,6 +27,7 @@ import { DOWNLOADED, type Download } from './released';
 import { getter, Refused, RELEASES, SIGNER } from './releases';
 import { createChecker } from './updatecheck';
 import * as log from './log';
+import { clearRingLeftovers } from './workfiles';
 import { afterExit, restorable, type EngineState, type WindowState } from './policy';
 import * as settingsFile from './settings';
 import type { Settings } from './settings';
@@ -81,10 +82,10 @@ let writingFirmware = false;
 let ending: Promise<void> | undefined;
 let ended = false;
 // how long the engine has to close the devices, and how long main waits for that before it ends
-// the engine anyway; saving a long capture gets longer, and says so after a moment
+// the engine anyway. While a file is saved it waits as long as that takes, and says so after a
+// moment; the person can close that window
 const END_LIMIT_MS = 2500;
 const END_WAIT_MS = 3000;
-const SAVE_WAIT_MS = 120_000;
 const SAVING_SHOWN_AFTER_MS = 500;
 /** The captures the person was told are kept. */
 let promised: string[] = [];
@@ -568,7 +569,7 @@ function listKept(): void {
   settingsFile.markListed(files);
 }
 
-/** Says that a capture is being saved; closing it gives the capture up. */
+/** Says that a file is being saved; closing it gives the file up. */
 function savingWindow(giveUp: () => void): BrowserWindow {
   const win = new BrowserWindow({
     width: 440,
@@ -599,7 +600,7 @@ function savingWindow(giveUp: () => void): BrowserWindow {
   });
   const page =
     '<!doctype html><meta charset="utf-8"><title>Logica</title><body style="font:14px system-ui;margin:24px;color-scheme:light dark">' +
-    '<p role="status">Saving the capture…</p><p>Logica closes when it is saved. Closing this window quits without saving it.</p>';
+    '<p role="status">Saving the capture…</p><p>Logica closes when it is saved, which takes a while for a large one. Closing this window quits without saving it.</p>';
   void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`);
   return win;
 }
@@ -607,7 +608,7 @@ function savingWindow(giveUp: () => void): BrowserWindow {
 /**
  * Lets the engine stop captures, switch outputs off and close the analysers, then save what was
  * captured (docs/architecture.md, "Quitting"), and ends its process. A device that does not
- * answer gets END_WAIT_MS, saving gets SAVE_WAIT_MS.
+ * answer gets END_WAIT_MS; saving a file is waited for.
  */
 function endEngine(): Promise<void> {
   return (ending ??= new Promise<void>((resolve) => {
@@ -625,29 +626,33 @@ function endEngine(): Promise<void> {
       child.kill();
       listKept();
       for (const why of lost) log.write('error', 'main', `While quitting: ${why}`);
-      if (lost.length > 0) dialog.showErrorBox('A capture could not be saved', lost.join('\n'));
+      if (lost.length > 0) dialog.showErrorBox('A file could not be saved', lost.join('\n'));
       if (notice && !notice.isDestroyed()) notice.destroy();
       resolve();
     };
-    const tooLong = (): void => {
+    const timer = setTimeout(() => {
       log.write('warn', 'main', 'The engine did not end in time; its process is ended.');
-      done(saving ? ['Saving took too long, so it was given up.'] : []);
+      done();
+    }, END_WAIT_MS);
+    // a file is being saved: no time limit, as a file cut off is lost; a window says why
+    const wait = (): void => {
+      if (over || saving) return;
+      saving = true;
+      clearTimeout(timer);
+      shown = setTimeout(() => {
+        notice = savingWindow(() => {
+          if (!over) log.write('warn', 'main', 'The person quit without waiting for the file to be saved.');
+          done();
+        });
+      }, SAVING_SHOWN_AFTER_MS);
     };
-    let timer = setTimeout(tooLong, END_WAIT_MS);
-    child.once('exit', () => done(saving ? ['The engine stopped while it saved the capture.'] : []));
+    child.once('exit', () => done(saving ? ['The engine stopped while a file was saved.'] : []));
     child.on('message', (m: { type?: string; toKeep?: number; problems?: string[]; lost?: string[] }) => {
-      if (m.type === 'closed') {
+      if (m.type === 'waiting') {
+        wait();
+      } else if (m.type === 'closed') {
         for (const problem of m.problems ?? []) log.write('warn', 'main', `While quitting: ${problem}`);
-        if (!m.toKeep || over) return;
-        saving = true;
-        clearTimeout(timer);
-        timer = setTimeout(tooLong, SAVE_WAIT_MS);
-        shown = setTimeout(() => {
-          notice = savingWindow(() => {
-            if (!over) log.write('warn', 'main', 'The person quit without waiting for the capture to be saved.');
-            done();
-          });
-        }, SAVING_SHOWN_AFTER_MS);
+        if (m.toKeep) wait();
       } else if (m.type === 'ended') {
         done(m.lost);
       }
@@ -736,6 +741,8 @@ void app.whenReady().then(() => {
   settings = settingsFile.load(settingsPath());
   // what was kept and not listed, as when the computer shut down meanwhile
   listKept();
+  // only the one app with this data folder may remove working files; a smoke run takes no lock
+  if (!smoke && app.hasSingleInstanceLock()) clearRingLeftovers(join(dataDir(), 'captures'));
   applyTheme();
   recordInstall();
   buildMenu();

@@ -65,9 +65,19 @@ working captures each capture that was running, and each the person was told is 
 asked about unsaved changes, should it have ended while the question was open. A capture without a
 sample is not saved. A working file is completed and moved there. A ring capture's working file is
 several files, so it is copied, under a temporary name that the next start removes if the copy was
-cut off; that takes as long as writing it does and needs the room on the disk. Saving gets up to
-2 minutes; after half a second a window says that the capture is being saved, and closing it quits
-without it. If a capture cannot be saved, the app says so before it ends.
+cut off; that takes as long as writing it does and needs the room on the disk. `.lacap` is one
+file, so it cannot name those several without a change of the format. The working files are
+removed once the copy is there. Saving has no time limit: after half a second a window says that
+the capture is being saved, and closing it quits without it. If a capture cannot be saved, the app
+says so before it ends.
+
+A save or an export that is under way when the app quits is waited for in the same way, with the
+same window, before the devices are closed and their outputs switched off; the captures stop
+sending at once.
+
+What a ring capture of an earlier run left in the folder of working captures (`c1.lacap.1` and on,
+with its `c1.lacap`) is removed when the app starts. Only the one app that holds the data folder
+does that; a windowless engine works in a temporary folder.
 
 A note beside each saved file stays until the app has listed it under Recent, at the end of the
 quit or else at the next start. The files in `kept/` stay until the person deletes them.

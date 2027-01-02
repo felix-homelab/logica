@@ -14,6 +14,7 @@ interface NativeEngine {
   stopMcp(): void;
   shutdown(limitMs: number, promised: string[]): Promise<string>;
   keepCaptures(): Promise<string>;
+  writingFiles(): boolean;
 }
 
 interface Native {
@@ -80,6 +81,8 @@ async function shutdown(limitMs: number, promised: string[]): Promise<void> {
   let toKeep = 0;
   let lost: string[] = [];
   try {
+    // a file being saved is waited for, however long it takes, and main says so
+    if (engine.writingFiles()) parent.postMessage({ type: 'waiting' });
     const closed = JSON.parse(await engine.shutdown(limitMs, promised)) as { toKeep: number; problems: string[] };
     toKeep = closed.toKeep;
     parent.postMessage({ type: 'closed', toKeep, problems: closed.problems });

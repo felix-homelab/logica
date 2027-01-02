@@ -2,6 +2,7 @@
 //! events are fanned out to async listeners.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,10 @@ pub struct Shared {
     allow_outputs: bool,
     /// Reached without the engine's lock, which a command that waits for a capture holds.
     ending: Ending,
+    /// The commands under way that write a file, which can take minutes.
+    writing: AtomicUsize,
+    /// Tests: how long such a command takes, in milliseconds, holding the engine.
+    slow_writes: AtomicU64,
 }
 
 impl Shared {
@@ -41,7 +46,14 @@ impl Shared {
             }
         });
         let ending = engine.ending();
-        let shared = Arc::new(Shared { engine: Mutex::new(engine), events, allow_outputs, ending });
+        let shared = Arc::new(Shared {
+            engine: Mutex::new(engine),
+            events,
+            allow_outputs,
+            ending,
+            writing: AtomicUsize::new(0),
+            slow_writes: AtomicU64::new(0),
+        });
         // while a capture runs, take in its data regularly so the live view and live decoders
         // keep up without any client asking; ends when the engine is dropped
         let weak = Arc::downgrade(&shared);
@@ -77,14 +89,28 @@ impl Shared {
         self.ending.begin();
     }
 
+    /// Whether a command is writing a file now. Closing down waits for it, as ending it would
+    /// leave the file cut off.
+    pub fn is_writing_files(&self) -> bool {
+        self.writing.load(Ordering::SeqCst) > 0
+    }
+
+    /// For the tests of that wait: every command that writes a file takes `by` longer.
+    pub fn slow_writes(&self, by: Duration) {
+        self.slow_writes.store(u64::try_from(by.as_millis()).unwrap_or(u64::MAX), Ordering::SeqCst);
+    }
+
     /// Closes the engine down ([`Engine::shut_down`]); the time a command that is under way
     /// takes counts towards `limit`.
     pub fn shut_down(&self, limit: Duration, promised: &[String]) -> Ended {
         let until = Instant::now() + limit;
+        let waits_for_a_file = self.is_writing_files();
         self.begin_ending();
         let mut engine = self.engine();
         // also after a long wait for the engine, the devices get a moment
         let left = until.saturating_duration_since(Instant::now()).max(Duration::from_millis(500));
+        // after a file, which the app waits for, they get all of it
+        let left = if waits_for_a_file { limit } else { left };
         engine.shut_down(left, promised)
     }
 
@@ -105,7 +131,19 @@ impl Shared {
                 ),
             ));
         }
-        self.engine().execute(actor, &Invocation { command: command.into(), input })
+        let invocation = Invocation { command: command.into(), input };
+        if !matches!(command, "file.save" | "analog.export") {
+            return self.engine().execute(actor, &invocation);
+        }
+        // counted before the wait for the engine, so that closing down knows of it
+        self.writing.fetch_add(1, Ordering::SeqCst);
+        let result = {
+            let mut engine = self.engine();
+            std::thread::sleep(Duration::from_millis(self.slow_writes.load(Ordering::SeqCst)));
+            engine.execute(actor, &invocation)
+        };
+        self.writing.fetch_sub(1, Ordering::SeqCst);
+        result
     }
 
     /// Runs one command off the async runtime.
@@ -119,5 +157,32 @@ impl Shared {
         tokio::task::spawn_blocking(move || me.run(&actor, &command, input)).await.unwrap_or_else(|e| {
             Err(CommandError::new(ErrorCode::Failed, format!("The command stopped: {e}.")))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use logica_engine::EngineConfig;
+
+    #[test]
+    fn closing_down_knows_of_a_file_being_written_and_waits_for_it() {
+        let shared = Shared::new(Engine::new(EngineConfig::default()), false);
+        shared.slow_writes(Duration::from_millis(600));
+        assert!(!shared.is_writing_files());
+        let saving = {
+            let shared = shared.clone();
+            let input = serde_json::json!({ "capture": "c1", "path": "x.lacap" });
+            std::thread::spawn(move || shared.run(&Actor::User, "file.save", input).is_err())
+        };
+        let began = Instant::now();
+        while !shared.is_writing_files() {
+            assert!(began.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        shared.shut_down(Duration::from_millis(100), &[]);
+        assert!(began.elapsed() >= Duration::from_millis(500), "it waited for the command");
+        assert!(saving.join().unwrap(), "there is no such capture");
+        assert!(!shared.is_writing_files());
     }
 }

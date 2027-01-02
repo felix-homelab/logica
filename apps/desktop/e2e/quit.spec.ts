@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test, type ElectronApplication } from '@playwright/test';
-import { repo, start } from './helpers';
+import { fixture, repo, start } from './helpers';
 
 /** The virtual analyser on a free port, and what it says. */
 async function analyser(): Promise<{ at: string; proc: ChildProcess; said: () => string }> {
@@ -72,6 +72,44 @@ test('quitting during a capture stops it and keeps it for the next start', async
     const next = await start([], { dataDir, env: { LOGICA_VLA: vla.at } });
     await next.page.getByRole('button', { name: /Live- Bench/ }).click();
     await expect(next.page.locator('#wave-description')).toContainText('Live- Bench');
+    await next.app.close();
+  } finally {
+    vla.proc.kill();
+  }
+});
+
+test('quitting while a file is saved waits for it, and the running capture is kept too', async () => {
+  test.setTimeout(300_000);
+  const vla = await analyser();
+  try {
+    // the save takes longer than the 3 s the engine otherwise gets
+    const env = { LOGICA_VLA: vla.at, LOGICA_TEST_SLOW_SAVE: '5000' };
+    const { app, page, dataDir } = await start([fixture('captures/mystery_C.demo')], { env });
+    await expect(page.locator('#wave-description')).toContainText('mystery_C');
+    await page.getByRole('button', { name: /^Analyser/ }).click();
+    const panel = page.getByRole('complementary', { name: 'Analyser' });
+    await panel.getByText('Until I stop it').click();
+    await panel.getByRole('button', { name: 'Capture', exact: true }).click();
+    await expect(page.getByRole('group', { name: 'Live capture' })).toBeVisible();
+    await expect.poll(async () => parseFloat((await page.locator('.live__time').textContent()) ?? '0'), { timeout: 15_000 }).toBeGreaterThan(0.2);
+
+    const target = join(dataDir, 'saved.lacap');
+    await app.evaluate(({ dialog }, p) => {
+      dialog.showSaveDialog = (() => Promise.resolve({ canceled: false, filePath: p })) as unknown as typeof dialog.showSaveDialog;
+    }, target);
+    await page.locator('.tabs').getByRole('button', { name: /mystery_C/ }).first().click();
+    await page.keyboard.press('ControlOrMeta+Shift+S');
+    await page.waitForTimeout(500);
+
+    const began = Date.now();
+    await app.evaluate(({ app }) => setTimeout(() => app.quit(), 0));
+    const saving = await app.waitForEvent('window');
+    await expect(saving.getByRole('status')).toHaveText('Saving the capture…');
+    await app.waitForEvent('close');
+    expect(Date.now() - began).toBeGreaterThan(3500);
+    expect(readdirSync(join(dataDir, 'captures', 'kept'))).toHaveLength(1);
+    const next = await start([target], { dataDir });
+    await expect(next.page.locator('#wave-description')).toContainText('saved.lacap');
     await next.app.close();
   } finally {
     vla.proc.kill();

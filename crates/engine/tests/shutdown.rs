@@ -312,9 +312,18 @@ fn a_ring_capture_is_kept_beside_an_earlier_one_of_the_same_name() {
     for _ in 0..2 {
         let (mut e, _) = engine(&dir.0, vec!["a"]);
         capture(&mut e, "a", json!({ "keep": { "seconds": 10.0 } }));
+        // as a long one has them, and a file of someone else's beside them
+        for name in ["c1.lacap.1", "c1.lacap.12", "c1.lacap.old"] {
+            std::fs::write(dir.0.join(name), b"x").unwrap();
+        }
         let ended = end(&mut e, &keep);
         assert!(ended.problems.is_empty(), "{:?}", ended.problems);
         names.extend(ended.kept);
+        for (name, there) in
+            [("c1.lacap", false), ("c1.lacap.1", false), ("c1.lacap.12", false), ("c1.lacap.old", true)]
+        {
+            assert_eq!(dir.0.join(name).exists(), there, "{name}");
+        }
     }
     assert_eq!(names, [keep.join("Capture 1.lacap"), keep.join("Capture 1 (2).lacap")]);
     assert!(reopened(&names[1])["sampleCount"].as_u64().unwrap() >= 100);
