@@ -36,7 +36,7 @@ pub const SC_NUMBER: u8 = 0x0F;
 /// The free bits of a frame's header.
 pub const USER_BITS: u32 = 0x03FF_FFFF;
 /// The free bits of a data frame that hold its count (`fpga::COUNT_BITS` there). The bit above
-/// says that a design sent the frame; designs of firmware 0.1.0 count in it too.
+/// says that a design sent the frame; designs up to firmware 0.1.1 count in it too.
 pub const COUNT_BITS: u32 = 0x01FF_FFFF;
 
 /// Whether the free bits `user` are those of the data frame after the one with `before`.
@@ -960,7 +960,7 @@ pub(crate) mod tests {
             assert!(follows(data_frame_bits(count), data_frame_bits(count + 1)), "{count:#x}");
             assert!(!follows(data_frame_bits(count), data_frame_bits(count + 2)), "{count:#x}");
         }
-        // a design of firmware 0.1.0, whose count has all 26 bits
+        // a design up to firmware 0.1.1, whose count has all 26 bits
         for count in [0, COUNT_BITS, COUNT_BITS + 1, USER_BITS] {
             assert!(follows(count, (count + 1) & USER_BITS), "{count:#x}");
             assert!(!follows(count, count), "{count:#x}");
