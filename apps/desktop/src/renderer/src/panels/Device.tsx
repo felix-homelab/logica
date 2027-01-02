@@ -305,7 +305,7 @@ function Held({ device }: { device: DeviceEntry }) {
   // what the last reload did, said while the held inputs are still the ones it left
   const [reloaded, setReloaded] = useState<{ text: string; left: string } | null>(null);
   const held = device.heldInputs ?? [];
-  if (!device.connected || (held.length === 0 && reloaded === null)) return null;
+  if (held.length === 0 && reloaded === null) return null;
   const name = (ch: number) => channelLabel(device.capabilities, ch);
   const reload = async () => {
     setBusy(true);
@@ -526,7 +526,7 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
             })}
           </div>
         </section>
-        <Held key={`held ${device.info.id}`} device={device} />
+        {device.connected && <Held key={`held ${device.info.id}`} device={device} />}
         {(caps.triggerLevels ?? 0) > 0 && <Trigger caps={caps} plan={plan} seconds={length.untilStopped ? null : length.seconds} onPlan={setPlan} />}
         {others.length > 0 && (
           <section className="form" aria-labelledby="dev-along">

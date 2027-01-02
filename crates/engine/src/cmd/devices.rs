@@ -484,7 +484,7 @@ pub struct CaptureStartOut {
 
 /// The name a device's channels carry in a capture of several devices: its model without the
 /// driver's prefix, numbered when two are alike.
-fn labels(models: &[String]) -> Vec<String> {
+pub(crate) fn labels(models: &[String]) -> Vec<String> {
     let short: Vec<String> =
         models.iter().map(|m| m.strip_prefix("Virtual analyser: ").unwrap_or(m).to_string()).collect();
     short

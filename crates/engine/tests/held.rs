@@ -269,6 +269,9 @@ fn each_device_of_a_capture_is_judged_by_its_own_channels() {
     wires[1].lock().unwrap().held = vec![1];
     try_run(&mut e, "device.checkInputs", json!({ "device": B })).unwrap();
     capture(&mut e, &[0, 1], &[B]);
+    let session = try_run(&mut e, "session.get", json!({})).unwrap().to_string();
+    let model = logica_synthetic::SyntheticDriver.enumerate().remove(0).model;
+    assert!(session.contains(&format!("{model} 2: Held HIGH: CH1.")), "{session}");
     assert_eq!((looks(&wires[0]), looks(&wires[1])), (1, 3));
     assert_eq!((listed(&mut e, A), listed(&mut e, B)), (json!([]), json!([1])));
 }
