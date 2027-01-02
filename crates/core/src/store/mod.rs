@@ -187,4 +187,21 @@ mod tests {
         s.push_bits(0, CHUNK_SAMPLES + 64, &[0], 64).unwrap();
         assert!(reader.lock().next_leaving().is_none());
     }
+
+    #[test]
+    fn a_store_that_goes_on_shares_its_chunks_until_it_adds_to_one() {
+        let file = || std::sync::Arc::new(crate::io::MemFile::new());
+        let words = vec![0xAAAA_AAAA_AAAA_AAAA; CHUNK_WORDS];
+        let mut old = CaptureStore::new(&[Level::Low], file(), 16, 1 << 30);
+        old.push_bits(0, 0, &words, CHUNK_SAMPLES).unwrap();
+        old.push_bits(0, CHUNK_SAMPLES, &words, 640).unwrap();
+        let mut next = old.continue_from(0, file(), 16, 1 << 30).unwrap();
+        let open = |s: &CaptureStore| s.channels[0].open.as_ref().map(|o| std::sync::Arc::as_ptr(&o.data));
+        assert!(std::sync::Arc::ptr_eq(&old.payload(0, 0).unwrap(), &next.payload(0, 0).unwrap()));
+        assert!(std::sync::Arc::ptr_eq(&old.fine_lod(0, 0).unwrap(), &next.fine_lod(0, 0).unwrap()));
+        assert_eq!(open(&old), open(&next));
+        next.push_bits(0, CHUNK_SAMPLES + 640, &[0], 64).unwrap();
+        assert_ne!(open(&old), open(&next));
+        assert_eq!((old.sample_count(), next.sample_count()), (CHUNK_SAMPLES + 640, CHUNK_SAMPLES + 704));
+    }
 }

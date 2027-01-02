@@ -58,6 +58,20 @@ impl ChannelState {
         ChannelState { initial, chunks: Summaries::default(), open: None, level: initial, written_to: 0 }
     }
 
+    /// This channel from chunk `k` on (at most the completed ones), for a store that goes on with it.
+    /// The chunk being written is shared until one of the two adds to it.
+    pub fn continued(&self, k: u64) -> Self {
+        let chunks = self.chunks.continued(k);
+        let initial = chunks.first().map_or(self.initial, |s| s.entry);
+        ChannelState {
+            initial,
+            chunks,
+            open: self.open.clone(),
+            level: self.level,
+            written_to: self.written_to,
+        }
+    }
+
     /// Bytes this channel keeps in memory outside the cache: its summaries with their coarse
     /// LODs, and the chunk being written.
     pub fn heap_bytes(&self) -> usize {

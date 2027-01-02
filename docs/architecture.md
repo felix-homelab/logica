@@ -454,6 +454,21 @@ the kept part begins with. Their payloads leave the cache and their blobs are re
 backing: a ring capture's working file is a `formats::segmented::SegmentedFile`, segments of
 1 GiB of one address space, and a segment whose blobs were all released is deleted.
 
+**Going on in a new capture** (#508; nothing uses it yet): `continue_from` makes a new store from the
+one being written, for the next capture of the same stream. It has what the older one has from the
+chunk of a given sample on, keeps the sample numbers and takes the data that comes next.
+
+- It begins at a chunk start, as a ring capture does, so it can have up to a chunk more than asked
+  for. Where a chunk is no longer in memory it begins after that one: nothing is read back from the
+  older capture's file to get more. `first_sample` says where it begins.
+- Completed chunks are shared, not copied. The chunks being written are shared until one of the
+  two stores adds to them; then they are copied once, as for a view.
+- The older store is only read. It can be cut, finished, closed or deleted afterwards, and its views
+  stay as they are; none of that reaches the new one.
+- Each of the two caches counts a shared chunk in full, so the sum is more than the memory taken,
+  never less. The memory is free when both let go. Each store writes the chunk to its own file.
+- Only the store being written can go on: not a view, which can be behind it, and not a finished store.
+
 Backings: memory (small captures, tests) and the `.lacap` file itself. A new capture is created
 inside a working `.lacap` in the data folder: chunks evicted while capturing are appended as blobs,
 and saving only appends the channel tables, index and footer (ADR 0005,

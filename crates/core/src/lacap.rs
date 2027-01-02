@@ -7,8 +7,8 @@
 //! footer, the index and the tables; chunks are read when needed. If a save was interrupted, `open`
 //! falls back to the last complete footer and says so in a note.
 
-use std::fmt;
 use std::sync::Arc;
+use std::{fmt, io};
 
 use serde::{Deserialize, Serialize};
 
@@ -165,6 +165,19 @@ impl StoreTarget {
     pub fn create(&self, initial: &[Level]) -> Result<CaptureStore, LacapError> {
         new_capture(self.backing.clone(), initial, self.cache_budget)
     }
+
+    /// A new capture that goes on where `store` is, with what that has from `from` on
+    /// ([`CaptureStore::continue_from`]).
+    pub fn continue_from(&self, store: &CaptureStore, from: Sample) -> LacapResult<CaptureStore> {
+        start_file(&*self.backing)?;
+        Ok(store.continue_from(from, self.backing.clone(), HEADER_LEN, self.cache_budget)?)
+    }
+}
+
+/// Empties `file` and begins a working `.lacap` in it.
+fn start_file(file: &dyn RandomAccess) -> io::Result<()> {
+    file.set_len(0)?;
+    file.write_all_at(0, &header(0))
 }
 
 /// Starts a working `.lacap` in `file` (emptied first) and returns a store that records into it.
@@ -173,8 +186,7 @@ pub fn new_capture(
     initial: &[Level],
     cache_budget: usize,
 ) -> LacapResult<CaptureStore> {
-    file.set_len(0)?;
-    file.write_all_at(0, &header(0))?;
+    start_file(&*file)?;
     Ok(CaptureStore::new(initial, file, HEADER_LEN, cache_budget))
 }
 

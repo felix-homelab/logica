@@ -176,6 +176,90 @@ impl CaptureStore {
         self
     }
 
+    /// A store that goes on where this one is, for the next capture of the same stream (#508). It has
+    /// everything this one has from the chunk of `from` on, with the same sample numbers, and the
+    /// next data goes into it. Blobs are appended to `backing` from `append_at` on.
+    ///
+    /// This store is only read. What becomes of it afterwards (more data, a cut, its file deleted)
+    /// does not reach the new one, nor the other way round. It begins at a chunk start
+    /// ([`CaptureStore::first_sample`]), as a ring capture does: later than asked for where an older
+    /// chunk is no longer in memory, because nothing is read back from the file for it.
+    ///
+    /// Completed chunks are shared, not copied, and each of the two caches counts them in full: the
+    /// memory is free only once both let go. Each store writes them to its own file.
+    pub fn continue_from(
+        &self,
+        from: Sample,
+        backing: Arc<dyn RandomAccess>,
+        append_at: u64,
+        cache_budget: usize,
+    ) -> StoreResult<CaptureStore> {
+        if self.view {
+            return Err(StoreError::Invalid(
+                "Only the store being written can be continued: a view can be behind it.".into(),
+            ));
+        }
+        if self.finished {
+            return Err(StoreError::Finished);
+        }
+        let (k, items) = self.shareable_from(super::chunk_of(from.max(self.first)))?;
+        let mut next = CaptureStore::new(&[], backing, append_at, cache_budget);
+        next.channels = self.channels.iter().map(|c| c.continued(k)).collect();
+        next.first = super::chunk_base(k);
+        next.update_sample_count();
+        let mut cache = next.lock();
+        for (key, item) in items {
+            cache.insert(key, item, true);
+        }
+        drop(cache);
+        Ok(next)
+    }
+
+    /// The data of the completed chunks from `k` on, oldest first, and the chunk it begins with: a
+    /// later one than `k` if a chunk in between is not in memory, or not completed on every channel.
+    fn shareable_from(&self, k: u64) -> StoreResult<(u64, Vec<(CacheKey, Cached)>)> {
+        let done = self.channels.iter().map(|c| c.chunks.chunk_count()).min().unwrap_or(0);
+        let mut k = k.min(done);
+        let mut items = Vec::new();
+        for (slot, ch) in self.channels.iter().enumerate() {
+            for s in ch.chunks.reaching(k).rev().filter(|s| s.kind != super::chunk::ChunkKind::Quiet) {
+                if s.first < done {
+                    let Some(held) = self.in_memory(slot, s) else {
+                        k = k.max(s.end());
+                        break;
+                    };
+                    items.extend(held);
+                    continue;
+                }
+                // a channel ahead of the others: the new store cannot begin after this chunk
+                let mut add = |part, item| items.push((Self::key(slot, s.first, part), item));
+                add(Part::Payload, Cached::Payload(self.payload(slot, s.first)?));
+                if s.has_fine {
+                    add(Part::FineLod, Cached::FineLod(self.fine_lod(slot, s.first)?));
+                }
+                if s.coarse.is_none() {
+                    add(Part::CoarseLod, Cached::CoarseLod(self.coarse(slot, s.first)?));
+                }
+            }
+        }
+        items.retain(|(key, _)| key.chunk >= k);
+        items.sort_unstable_by_key(|(key, _)| (key.chunk, *key));
+        Ok((k, items))
+    }
+
+    /// All of chunk `s` that its summary does not hold, if it is in memory.
+    fn in_memory(&self, slot: usize, s: &ChunkSummary) -> Option<Vec<(CacheKey, Cached)>> {
+        let cache = self.lock();
+        let parts =
+            [(Part::Payload, true), (Part::FineLod, s.has_fine), (Part::CoarseLod, s.coarse.is_none())];
+        let keys = parts.into_iter().filter(|(_, needed)| *needed).map(|(p, _)| Self::key(slot, s.first, p));
+        keys.map(|key| Some((key, cache.peek(&key)?))).collect()
+    }
+
+    fn key(slot: usize, chunk: u64, part: Part) -> CacheKey {
+        CacheKey { slot: u32::try_from(slot).unwrap_or(u32::MAX), chunk, part }
+    }
+
     // ------------------------------------------------------------------ accessors
 
     pub fn slots(&self) -> usize {
