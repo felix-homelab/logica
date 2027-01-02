@@ -1275,7 +1275,12 @@ do take the MCU's frames, so its lines probably change about there; this design 
 that range and more.
 
 Drive and slew of the lines stay at 4 mA and slow (issue #489): choosing them needs the lines
-looked at with an oscilloscope. **Nothing here has run on a device.**
+looked at with an oscilloscope.
+
+On 2027-01-01 the design ran on a DLA-32 Plus from the bench, in a trial with the changes of #491
+and #492: 12,294 captures started with random triggers, no settings frame refused, and 1,048,576
+blocks in each of the six modes, every sample right, nothing dropped or lost. Not tried: a DLA-16
+Plus, another analyser, other temperatures, a long run.
 
 ## Building it
 
