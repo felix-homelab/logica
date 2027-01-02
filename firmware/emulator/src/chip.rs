@@ -95,6 +95,9 @@ const LINK_READY: u32 = 1 << 0;
 const TERMINATION: u32 = 1 << 10;
 /// A flag that no source names and the analyser sets.
 const UNNAMED: u32 = 1 << 16;
+const HOT_RESET: u32 = 1 << 15;
+/// At this packet of a relay the link is reset or set up again.
+const RESET_AT: u64 = 2000;
 
 /// The flash controller's word that was read last: here always the factory block's.
 const FLASH_WORD: usize = 0x1014;
@@ -119,11 +122,25 @@ pub enum Silent {
 const SLOW: u64 = 1_900_000 * CYCLES_PER_US;
 const SLOW_BURSTS: u32 = 4;
 
+/// How long a capture with nothing to send is watched after the computer's last word, to see that
+/// it goes on: longer than any time the firmware counts.
+const KEPT: u64 = 8_000_000 * CYCLES_PER_US;
+
 /// How many bursts go before the silence, from the reply to the command that set the outputs.
 const BEFORE_SILENCE: u32 = 20;
 /// The HSPI block's status of the last frame.
 const WRONG_CRC: u8 = 2;
 const WRONG_NUMBER: u8 = 4;
+/// How the link drops a relay without the computer asking. It then sets the device up again and
+/// reads no more.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Reset {
+    /// A hot reset, then the configuration. A warm reset is not modelled.
+    Hot,
+    /// The configuration alone.
+    SetUp,
+}
+
 /// What the stream's endpoint answers with when it is halted.
 const STALLED: u32 = 2;
 
@@ -167,6 +184,8 @@ pub struct Setup {
     pub both_ask: Option<u32>,
     /// The computer falls silent after the first command that set the outputs.
     pub silent: Option<Silent>,
+    /// The link drops the relay once it has run for a while.
+    pub reset: Option<Reset>,
     /// Which frame of the relay, from 0, comes with a wrong CRC. The run then ends when the host has
     /// found the stream's endpoint halted and asked why.
     pub damaged: Option<u64>,
@@ -208,6 +227,8 @@ pub struct Seen {
     pub stops: u32,
     /// How long after the computer's last word the firmware began to switch the outputs off.
     pub off_after: Option<u64>,
+    /// Cycles from the computer's last command to the first stop sent to the design.
+    pub stopped_after: Option<u64>,
     /// Bursts that a slow computer took.
     pub late: u32,
     /// The packets the host had taken when it found the stream's endpoint halted.
@@ -345,6 +366,17 @@ impl Chip {
     }
 
     pub fn is_done(&self) -> bool {
+        if self.setup.reset.is_some() {
+            return self.seen.stopped_after.is_some();
+        }
+        // with no output on, there is nothing to wait for but the capture's end, or its not ending
+        if self.setup.outputs_in.is_none() {
+            match self.setup.silent {
+                Some(Silent::Streaming) => return self.seen.stopped_after.is_some(),
+                Some(Silent::Waiting) => return self.is_silent() && self.cycles > self.heard + KEPT,
+                _ => {}
+            }
+        }
         if self.setup.silent.is_some() {
             return self.seen.off_after.is_some() || self.seen.late == SLOW_BURSTS;
         }
@@ -474,6 +506,16 @@ impl Chip {
             }
             Happens::BurstTaken => {
                 self.heard = self.cycles;
+                if let Some(reset) = self.setup.reset
+                    && self.taken >= RESET_AT
+                {
+                    if reset == Reset::Hot {
+                        self.link_flags |= HOT_RESET;
+                    }
+                    // SET_CONFIGURATION, and no burst is read from here on
+                    self.plan(240_000, Happens::Request(2));
+                    return;
+                }
                 self.seen.late += u32::from(self.is_silent() && self.setup.silent == Some(Silent::Slow));
                 self.until_silent = self.until_silent.map(|left| left.saturating_sub(1));
                 let mut taken = self.burst;
@@ -525,6 +567,7 @@ impl Chip {
     fn send(&mut self) {
         if self.register(HSPI_USER) == STOP_FRAME {
             self.seen.stops += 1;
+            self.seen.stopped_after.get_or_insert(self.cycles - self.heard);
         }
         if self.is_silent() && self.register(HSPI_USER) == DESCRIBE_FRAME {
             // it asks the design first, and then sends the frame that switches all off

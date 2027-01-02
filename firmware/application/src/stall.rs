@@ -61,6 +61,28 @@ impl Taking {
     }
 }
 
+/// A relay that ended without the computer asking for it, and whose design is still to be told
+/// to stop.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Halted {
+    due: bool,
+}
+
+impl Halted {
+    /// A stream ended that way; only a relay has a design behind it.
+    pub fn ended(&mut self, relay: bool) {
+        self.due |= relay;
+    }
+
+    /// Whether the design is to be told now, once. Held while the computer has not set the
+    /// device up: after a reset the link trains, and a design that takes no frame holds the loop
+    /// for milliseconds. No command arrives before that, so no start is overtaken by the stop.
+    /// When the stay on the link is over, say `true`.
+    pub fn take(&mut self, configured: bool) -> bool {
+        configured && core::mem::take(&mut self.due)
+    }
+}
+
 /// With [`crate::failure::RESTARTS_SILENT`]: after this long without a word from the host, while
 /// something waits for it, the USB 3 block is started again. Before a stream is given up, which
 /// would halt an endpoint of a block that may be stuck.
@@ -90,6 +112,19 @@ impl Silence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_halted_relay_is_told_once_and_not_before_the_computer_has_set_the_device_up() {
+        let mut halted = Halted::default();
+        halted.ended(false);
+        assert!(!halted.take(true), "the test stream has no design");
+        halted.ended(true);
+        assert!(!halted.take(false));
+        // another reset meanwhile, with no stream left, forgets nothing
+        halted.ended(false);
+        assert!(halted.take(true));
+        assert!(!halted.take(true));
+    }
 
     #[test]
     fn a_silence_counts_only_while_something_waits_and_nothing_is_heard() {
