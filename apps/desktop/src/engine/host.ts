@@ -14,6 +14,8 @@ interface NativeEngine {
   stopMcp(): void;
   shutdown(limitMs: number, promised: string[]): Promise<string>;
   keepCaptures(): Promise<string>;
+  removeWorkingFiles(): Promise<void>;
+  clearLeftovers(dataDir: string): Promise<string>;
   writingFiles(): boolean;
   capturing(): boolean;
 }
@@ -76,7 +78,8 @@ function sayWriting(change: number): void {
 
 /**
  * The orderly end (docs/architecture.md, "Quitting") in two steps: "closed" once every device is
- * closed, with how many captures are still to be saved, and "ended" once they are.
+ * closed, with how many captures are still to be saved, and "ended" once they are and the working
+ * files of the others are removed.
  */
 async function shutdown(limitMs: number, promised: string[]): Promise<void> {
   let toKeep = 0;
@@ -88,6 +91,8 @@ async function shutdown(limitMs: number, promised: string[]): Promise<void> {
     toKeep = closed.toKeep;
     parent.postMessage({ type: 'closed', toKeep, problems: closed.problems });
     if (toKeep > 0) lost = (JSON.parse(await engine.keepCaptures()) as { problems: string[] }).problems;
+    // what was to be kept is, or has failed and keeps its working file
+    await engine.removeWorkingFiles();
     stopMcp();
   } catch (e) {
     lost = toKeep > 0 ? [`The capture could not be kept: ${String(e)}`] : [];
@@ -172,6 +177,15 @@ parent.on('message', (e) => {
   else if (msg.type === 'shutdown') void shutdown(msg.limitMs ?? 0, msg.promised ?? []);
   else if (msg.type === 'downloaded' && msg.file) downloads.set(msg.file.name, msg.file);
 });
+
+// main says so once, when this is the one app with the data folder. Before MCP starts: a lock file
+// that is there now is not ours
+if (process.env.LOGICA_CLEAR_LEFTOVERS === '1' && process.env.LOGICA_DATA_DIR) {
+  engine
+    .clearLeftovers(process.env.LOGICA_DATA_DIR)
+    .then((said) => (JSON.parse(said) as string[]).forEach((s) => console.log(s)))
+    .catch((e: unknown) => console.error(`Working files of an earlier run could not be cleared: ${String(e)}`));
+}
 
 if (process.env.LOGICA_MCP === '1' && process.env.LOGICA_DATA_DIR) startMcp(process.env.LOGICA_DATA_DIR);
 

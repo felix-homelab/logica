@@ -97,10 +97,16 @@ at once, and the outputs that are on go off within a moment, as the engine keeps
 where they can be reached without its lock, during any command that can take long and from the
 end of a capture until the engine takes the device back.
 
-What a ring capture of an earlier run left in the folder of working captures (`c1.lacap.1` and on,
-with its `c1.lacap`) is removed when the app starts. Only the one app that holds the data folder
-does that; a windowless engine works in a temporary folder. An ordinary capture's `c1.lacap` that
-was still open at the end stays until a capture gets the same number, which empties it.
+Last, the working files of the other captures still open are removed (`Engine::remove_working_files`):
+they hold no save, so nobody could open them. A capture that was to be kept and is not, or that did
+not stop in time, keeps its file.
+
+A crash, or an end forced from outside, leaves working files. The one app that holds the data folder
+removes them when it starts: a ring capture's (`c1.lacap.1` and on, with its `c1.lacap`) before the
+engine starts, and another `c1.lacap` only after it was read whole and has no complete save in it. A
+file with a save in it stays, as does one that cannot be read or is no `.lacap`, and every file while
+somebody answers for the lock file; the log says which and why. The engine gives no capture the number
+of a file that is there, as it would empty it. A windowless engine works in a temporary folder.
 
 A note beside each saved file stays until the app has listed it under Recent, at the end of the
 quit or else at the next start. The files in `kept/` stay until the person deletes them.
@@ -464,8 +470,14 @@ and nothing is written to it until the person saves.
 A working file the engine made goes when its capture is closed, with all its segments, and when the
 import it was made for fails: closing cannot be undone, a redo of an import reads the original file,
 and a working file without a save in it cannot be opened. A file that was opened or saved to is the
-person's and stays, also in the data folder. Quitting closes no capture, so the working files of
-those still open stay (see [Quitting](#quitting)).
+person's and stays, also in the data folder. Quitting removes
+those of the captures still open (see [Quitting](#quitting)).
+
+Nothing is written onto a file an open capture reads its data from, as creating it would empty it:
+`file.save` and `analog.export` refuse the working file of any open capture and a `.lacap` open as
+another one, also through a link or in another spelling (`cmd::files::refuse_open_data`). A capture
+saved to the `.lacap` it was opened from is saved in place, also after it was saved as another file.
+On Windows a hard link is not recognised.
 
 File access is synchronous positional reads and writes behind `RandomAccess`, so level cursors and
 decoders stay plain sequential code. The window never holds capture data, only what it is drawing.

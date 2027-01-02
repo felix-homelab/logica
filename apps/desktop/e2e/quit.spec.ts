@@ -1,7 +1,7 @@
 // Quitting (docs/architecture.md, "Quitting"): a running capture is stopped, kept and offered at
 // the next start, and a firmware update that is being written is not cut off without asking.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -114,6 +114,28 @@ test('quitting while a file is saved waits for it, and the running capture is ke
   } finally {
     vla.proc.kill();
   }
+});
+
+test('working files go when the app quits, and those of a crash at the next start', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'logica-e2e-'));
+  const captures = join(dataDir, 'captures');
+  mkdirSync(captures);
+  // the header of a .lacap and no save, as a crash leaves one, and a file that could be anything
+  const begun = Buffer.concat([Buffer.from('LACAP\0\r\n'), Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]), Buffer.alloc(5000, 7)]);
+  writeFileSync(join(captures, 'c4.lacap'), begun);
+  writeFileSync(join(captures, 'c5.lacap'), 'notes');
+  const { app, page } = await start([fixture('captures/mystery_C.demo')], { dataDir });
+  await expect(page.locator('#wave-description')).toContainText('mystery_C');
+  // the imported capture works in a file of its own, under a number nobody has
+  await expect.poll(() => readdirSync(captures).sort()).toEqual(['c5.lacap', 'c6.lacap']);
+
+  await app.close();
+
+  expect(readdirSync(captures)).toEqual(['c5.lacap']);
+  const logs = join(dataDir, 'logs');
+  const log = readdirSync(logs).map((f) => readFileSync(join(logs, f), 'utf8')).join('');
+  expect(log).toContain('c4.lacap, which an earlier run left without a save in it, was removed.');
+  expect(log).toContain('c5.lacap stays in the folder of working captures');
 });
 
 test('quitting while firmware is written asks first, and the update runs to its end', async () => {

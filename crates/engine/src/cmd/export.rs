@@ -139,6 +139,7 @@ pub(crate) fn export(e: &mut Engine, _: &Ctx, i: AnalogExportIn) -> Result<Done,
     }
     let path = PathBuf::from(&i.path);
     let shown = path.display().to_string();
+    super::files::refuse_open_data(e, &i.capture, &path)?;
     let fail = |x: std::io::Error| err(ErrorCode::Failed, format!("{shown} could not be written: {x}."));
     let file = File::create(&path).map_err(fail)?;
     let mut w = BufWriter::new(file);

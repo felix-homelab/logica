@@ -110,7 +110,6 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
     let title = i.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| name.clone());
     let source = StdFile::open(&path).map_err(|x| io_err(&path, &x))?;
     let format = format_of(&path, &source)?;
-    leave_to_person(e, &path);
     let budget = e.cfg.cache_budget;
     let (store, mut meta, session, backed) = if format == Format::Lacap {
         drop(source);
@@ -120,12 +119,22 @@ pub(crate) fn open(e: &mut Engine, _: &Ctx, i: FileOpenIn) -> Result<Done, Comma
             Err(_) => Arc::new(StdFile::open(&path).map_err(|x| io_err(&path, &x))?),
         };
         let o = lacap::open(file, budget).map_err(|x| err(ErrorCode::InvalidInput, x.to_string()))?;
+        leave_to_person(e, &path);
         let session: SavedSession = serde_json::from_value(o.session).unwrap_or_default();
         (o.store, o.meta, session, true)
     } else {
         let target = match &e.cfg.data_dir {
             Some(dir) => {
                 let work = dir.join(format!("{id}.lacap"));
+                if e.leftovers.contains(&id) {
+                    return Err(err(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "An earlier run left {} behind, which this would empty. Choose another id than \"{id}\", or none.",
+                            work.display()
+                        ),
+                    ));
+                }
                 // the working folder may not exist yet (a first start)
                 std::fs::create_dir_all(dir).map_err(|x| io_err(dir, &x))?;
                 let f = StdFile::create(&work).map_err(|x| io_err(&work, &x))?;
@@ -348,8 +357,8 @@ pub(crate) fn remove_working(e: &mut Engine, capture: &str) {
     }
 }
 
-/// The person saves to `path` or opened it: should it be the working file of an open capture, it
-/// stays when that one closes.
+/// The person opened `path`: should it be the working file of an open capture, it stays when that
+/// one closes.
 fn leave_to_person(e: &mut Engine, path: &Path) {
     if let Some(dir) = &e.cfg.data_dir {
         e.working.retain(|id| !same_file(&dir.join(format!("{id}.lacap")), path));
@@ -358,19 +367,64 @@ fn leave_to_person(e: &mut Engine, path: &Path) {
 
 /// Removes a ring capture's working file and its segments, `c1.lacap`, `c1.lacap.1` and on.
 fn remove_segments(work: &Path) {
-    let (Some(dir), Some(name)) = (work.parent(), work.file_name()) else { return };
-    let prefix = format!("{}.", name.to_string_lossy());
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let other = entry.file_name();
-        let segment = other
-            .to_str()
-            .and_then(|n| n.strip_prefix(&prefix))
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-        if segment {
-            let _ = std::fs::remove_file(entry.path());
-        }
+    for segment in segments(work) {
+        let _ = std::fs::remove_file(segment);
     }
     let _ = std::fs::remove_file(work);
+}
+
+/// The segments beside a ring capture's working file.
+fn segments(work: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(name)) = (work.parent(), work.file_name()) else { return Vec::new() };
+    let prefix = format!("{}.", name.to_string_lossy());
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    files
+        .filter(|f| {
+            f.file_name()
+                .to_str()
+                .and_then(|n| n.strip_prefix(&prefix))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .map(|f| f.path())
+        .collect()
+}
+
+/// Refuses to write `saving` to `target` when an open capture reads its data from that file:
+/// creating it would empty it.
+pub(crate) fn refuse_open_data(e: &Engine, saving: &str, target: &Path) -> Result<(), CommandError> {
+    let shown = target.display();
+    for (id, c) in &e.captures {
+        if c.reads.as_ref().is_some_and(|p| same_file(p, target)) {
+            return Err(err(
+                ErrorCode::InvalidInput,
+                format!(
+                    "{shown} is open as {} ({id}), which reads its data from it, so writing there would destroy \
+                     that capture. Choose another name, or close {id} first.",
+                    c.meta.title
+                ),
+            ));
+        }
+    }
+    let Some(dir) = &e.cfg.data_dir else { return Ok(()) };
+    // one that waits for its device's first data is not in the session yet, and has its file
+    let running = e.running.iter().map(|r| &r.capture).filter(|id| !e.captures.contains_key(*id));
+    let read = e.captures.iter().filter(|(_, c)| c.reads.is_none()).map(|(id, _)| id).chain(running);
+    for id in read {
+        let work = dir.join(format!("{id}.lacap"));
+        let hit = same_file(&work, target)
+            || (e.rings.contains(id) && segments(&work).iter().any(|s| same_file(s, target)));
+        if hit {
+            let whose = if id == saving { "this capture".into() } else { format!("the open capture {id}") };
+            return Err(err(
+                ErrorCode::InvalidInput,
+                format!(
+                    "{shown} is the file Logica keeps the data of {whose} in while it is open, so writing there \
+                     would destroy it. Choose another name or folder."
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, CommandError> {
@@ -387,11 +441,10 @@ pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, Comma
             "This capture ended without its data being completed, so it cannot be saved; its notes say why.",
         ));
     }
-    let target = match (&i.path, c.backed_by_path, &c.path) {
-        (Some(p), _, _) => PathBuf::from(p),
-        (None, true, Some(p)) => p.clone(),
-        // saved before with "save as": save to that file again
-        (None, false, Some(p))
+    let target = match (&i.path, &c.path) {
+        (Some(p), _) => PathBuf::from(p),
+        // opened from there, or saved there before with "save as"
+        (None, Some(p))
             if p.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("lacap")) =>
         {
             p.clone()
@@ -404,13 +457,16 @@ pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, Comma
             "Captures are saved as .lacap; exporting to .sr, VCD or CSV comes in milestone M5.",
         ));
     }
-    leave_to_person(e, &target);
-    let c = e.capture(&i.capture)?;
+    // the file it reads gets what is new, also when it was saved as another one since
+    let same = c.reads.as_ref().is_some_and(|p| same_file(p, &target));
+    let named = c.path.as_ref().is_some_and(|p| same_file(p, &target));
+    if !same {
+        refuse_open_data(e, &i.capture, &target)?;
+    }
     let session = saved_session(c);
     let fail = |x: lacap::LacapError| {
         err(ErrorCode::Failed, format!("{} could not be saved: {x}", target.display()))
     };
-    let same = c.backed_by_path && c.path.as_ref().is_some_and(|p| same_file(p, &target));
     if same {
         lacap::save(&c.store, &c.meta, &session).map_err(fail)?;
     } else {
@@ -429,9 +485,8 @@ pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, Comma
     let title_follows_file = old_name.as_deref() == Some(title.as_str());
     let c = e.capture_mut(&i.capture)?;
     c.unsaved = false;
-    if !same {
+    if !named {
         c.path = Some(target.clone());
-        c.backed_by_path = false;
         if title_follows_file && let Some(name) = target.file_name() {
             c.meta.title = name.to_string_lossy().into_owned();
         }
@@ -440,7 +495,14 @@ pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, Comma
     Ok(Done::never(out(&FileSaveOut { path: shown.clone(), bytes }), format!("saved {title} to {shown}")))
 }
 
+/// Whether both paths lead to one file, through links and in another spelling too. A hard link is
+/// seen where the system tells files apart by number.
 fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    if let (Ok(x), Ok(y)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+        use std::os::unix::fs::MetadataExt;
+        return (x.dev(), x.ino()) == (y.dev(), y.ino());
+    }
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(x), Ok(y)) => x == y,
         _ => a == b,

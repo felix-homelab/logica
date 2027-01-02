@@ -301,7 +301,10 @@ impl Engine {
         for capture in std::mem::take(&mut self.quit_ended) {
             match crate::cmd::files::keep(self, &capture, dir) {
                 Ok(path) => all.kept.push(path),
-                Err(why) => all.problems.push(why),
+                Err(why) => {
+                    all.problems.push(why);
+                    self.unkept.insert(capture);
+                }
             }
         }
         all

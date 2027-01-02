@@ -183,6 +183,25 @@ impl LogicaEngine {
         AsyncTask::new(KeepCaptures { shared: self.shared.clone(), dir: self.work_dir.join("kept") })
     }
 
+    /// The last step: removes the working files of the captures still open, which nobody can
+    /// open once the process ends. Not those of captures that were to be kept and are not.
+    #[napi]
+    pub fn remove_working_files(&self) -> AsyncTask<RemoveWorkingFiles> {
+        AsyncTask::new(RemoveWorkingFiles(self.shared.clone()))
+    }
+
+    /// Removes the working files an earlier run left and nobody can open. Only the one app with
+    /// this data folder calls it, and before [`Self::start_mcp`]: a lock file in `dataDir` that
+    /// somebody answers for is another engine's, and then every file stays. Resolves to a JSON
+    /// array of what was done, as sentences for the log.
+    #[napi]
+    pub fn clear_leftovers(&self, data_dir: String) -> AsyncTask<ClearLeftovers> {
+        AsyncTask::new(ClearLeftovers {
+            shared: self.shared.clone(),
+            other: another_runs(std::path::Path::new(&data_dir)),
+        })
+    }
+
     /// The command API version, "major.minor".
     #[napi]
     pub fn api_version(&self) -> String {
@@ -246,6 +265,54 @@ impl Task for KeepCaptures {
             std::thread::sleep(Duration::from_millis(ms.min(10_000)));
         }
         serde_json::to_string(&self.shared.keep_captures(&self.dir)).map_err(failed)
+    }
+
+    fn resolve(&mut self, _: Env, output: String) -> napi::Result<String> {
+        Ok(output)
+    }
+}
+
+pub struct RemoveWorkingFiles(Arc<Shared>);
+
+impl Task for RemoveWorkingFiles {
+    type Output = ();
+    type JsValue = ();
+
+    fn compute(&mut self) -> napi::Result<()> {
+        self.0.remove_working_files();
+        Ok(())
+    }
+
+    fn resolve(&mut self, _: Env, (): ()) -> napi::Result<()> {
+        Ok(())
+    }
+}
+
+pub struct ClearLeftovers {
+    shared: Arc<Shared>,
+    /// Whether another engine runs.
+    other: bool,
+}
+
+/// Whether an engine answers for the lock file in `data_dir`.
+fn another_runs(data_dir: &std::path::Path) -> bool {
+    lock::running(data_dir).is_some()
+}
+
+/// What [`LogicaEngine::clear_leftovers`] did.
+fn cleared(shared: &Shared, other: bool) -> Vec<String> {
+    if other {
+        return vec!["Working files of an earlier run stay, as another Logica engine is running.".into()];
+    }
+    shared.clear_leftovers()
+}
+
+impl Task for ClearLeftovers {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> napi::Result<String> {
+        serde_json::to_string(&cleared(&self.shared, self.other)).map_err(failed)
     }
 
     fn resolve(&mut self, _: Env, output: String) -> napi::Result<String> {
@@ -365,6 +432,29 @@ mod tests {
         assert!(!lock::path(&dir).exists());
         mcp.stop();
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn leftovers_stay_while_another_engine_answers_for_the_lock_file() {
+        let dir = std::env::temp_dir().join(format!("logica-node-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let work = dir.join("captures");
+        std::fs::create_dir_all(&work).unwrap();
+        // the header of a .lacap and no save
+        let file = work.join("c3.lacap");
+        std::fs::write(&file, b"LACAP\0\r\n\x01\0\0\0\0\0\0\0").unwrap();
+        let other = McpEndpoint::new();
+        other.start(&shared(), &dir).unwrap();
+        let ours =
+            Shared::new(Engine::new(EngineConfig { data_dir: Some(work), ..Default::default() }), false);
+
+        let said = cleared(&ours, another_runs(&dir)).join("\n");
+        assert!(said.contains("another Logica engine is running") && file.exists(), "{said}");
+
+        other.stop();
+        let said = cleared(&ours, another_runs(&dir)).join("\n");
+        assert!(said.contains("c3.lacap") && said.contains("was removed") && !file.exists(), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     use super::*;

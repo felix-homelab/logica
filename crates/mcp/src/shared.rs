@@ -131,6 +131,27 @@ impl Shared {
         self.engine().keep_captures(dir)
     }
 
+    /// The last step of quitting ([`Engine::remove_working_files`]).
+    pub fn remove_working_files(&self) {
+        self.engine().remove_working_files();
+    }
+
+    /// Removes what an earlier run left in the folder of working captures and nobody can open.
+    /// Only for the one program that uses the folder. Takes as long as reading those files; the
+    /// engine works on meanwhile. Returns what was done, as sentences for the log.
+    pub fn clear_leftovers(&self) -> Vec<String> {
+        let found = self.engine().leftovers();
+        let each = found.into_iter().map(|l| {
+            let name = l.name();
+            let gone = l.check().and_then(|w| self.engine().remove_leftover(&w));
+            match gone {
+                Ok(()) => format!("{name}, which an earlier run left without a save in it, was removed."),
+                Err(stays) => stays,
+            }
+        });
+        each.collect()
+    }
+
     /// Runs one command, applying the output rule of this engine.
     pub fn run(&self, actor: &Actor, command: &str, input: Value) -> Result<Value, CommandError> {
         if !self.allow_outputs
