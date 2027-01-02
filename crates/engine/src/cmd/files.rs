@@ -450,7 +450,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 pub(crate) fn close(e: &mut Engine, ctx: &Ctx, i: CaptureRef) -> Result<Done, CommandError> {
     let title = e.capture(&i.capture)?.meta.title.clone();
     // closing a running capture stops it, which needs the device's lease
-    if let Some(r) = e.running.iter().find(|r| r.capture == i.capture) {
+    if let Some(r) = e.running.iter().find(|r| r.capture.id == i.capture) {
         let held = r.devices.iter().find(|d| e.leases.get(*d).is_some_and(|h| *h != ctx.actor));
         let device = held.cloned().unwrap_or_default();
         match held.and(e.leases.get(&device)) {

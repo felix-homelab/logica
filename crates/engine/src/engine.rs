@@ -16,7 +16,7 @@ use logica_core::capture::{
     CaptureMeta, CaptureState, ChannelInfo, LimitReached, LimitResource, Note, NoteLevel, Source, whole,
 };
 use logica_core::store::{CHUNK_SAMPLES, CaptureStore, DEFAULT_CACHE_BUDGET};
-use logica_device::{Device, Output, OutputQueue, RunOutcome, StopSignal, VirtualDriver};
+use logica_device::{CaptureConfig, Device, Output, OutputQueue, RunOutcome, StopSignal, VirtualDriver};
 use logica_protocols::Registry;
 use logica_protocols::protocol::Protocol;
 
@@ -174,12 +174,8 @@ impl Done {
 /// A device opened by `device.connect`.
 pub struct OpenDevice {
     pub device: Option<Box<dyn Device>>,
-    pub configured: bool,
-    /// Samples per channel of the last configuration.
-    pub samples: Sample,
-    /// Rate and channels of the last configuration (several devices in one capture must agree).
-    pub rate_hz: f64,
-    pub channels: Vec<u32>,
+    /// The last configuration.
+    pub config: Option<CaptureConfig>,
     /// The outputs as last set (all off when connected; the driver switches them off).
     pub outputs: Vec<Output>,
     /// Where output settings go while a capture holds the device.
@@ -188,6 +184,13 @@ pub struct OpenDevice {
     pub held: Option<Vec<u32>>,
     /// The trigger that Logica looks for in the next capture (#508).
     pub(crate) wanted: Option<crate::search::Wanted>,
+}
+
+impl OpenDevice {
+    /// The channels it captures, in the order of the capture's.
+    pub(crate) fn channels(&self) -> &[u32] {
+        self.config.as_ref().map_or(&[], |c| &c.channels)
+    }
 }
 
 /// How long the end of a capture waits for its decoders. Those that need longer go on with every
@@ -216,25 +219,32 @@ struct Rest {
 /// follows how long that takes.
 pub(crate) const DECODE_SLICE: Sample = 1 << 22;
 
-/// A capture running on a worker thread. Its data goes to `intake`; the capture joins the session
-/// when the device begins, in the state `capturing`, with a view of its store.
+/// Devices that capture on a worker thread. Their data goes to `intake`, which fills one capture with it.
 pub struct Running {
     /// The devices it captures from: one, or several into one capture ([`crate::group`]).
     pub devices: Vec<String>,
-    pub capture: String,
-    pub title: String,
-    pub source: Source,
     pub stop: StopSignal,
     pub handle: JoinHandle<HandedBack>,
     pub(crate) intake: crate::intake::Handle,
+    /// Whether the intake is done, and with it the device.
+    pub ended: bool,
+    pub capture: Filling,
+    /// Counts the run in [`Engine::underway`] until this is dropped, which keeps the computer awake.
+    pub(crate) _underway: crate::end::Counted,
+}
+
+/// The capture that a run fills. It joins the session when the device begins, in the state
+/// `capturing`, with a view of its store.
+pub struct Filling {
+    pub id: String,
+    pub title: String,
+    pub source: Source,
     /// Samples asked for, for the progress fraction.
     pub samples: Sample,
     /// Whether the device began, so the capture is in the session.
     pub begun: bool,
     /// Whether the capture has its store back: it is done, though the device may not be yet.
     pub stored: bool,
-    /// Whether the intake is done, and with it the device.
-    pub ended: bool,
     /// How many samples its decoders take in next, those that are behind.
     pub slice: Sample,
     /// Why the data could not be taken in; the capture is stopped and keeps what arrived.
@@ -252,8 +262,6 @@ pub struct Running {
     /// The view the capture was given when it began, or by an undo back to it, as `(from, to)`.
     /// If it still has it when it ends, nobody has set one, and it then shows all that is kept.
     pub(crate) opened: Option<(Sample, Sample)>,
-    /// Counts the capture in [`Engine::underway`] until this is dropped.
-    pub(crate) _underway: crate::end::Counted,
 }
 
 /// The devices back, by id, and how the capture went.
@@ -450,7 +458,7 @@ impl Engine {
     /// Why there is no capture `id`: not begun yet (the device has delivered nothing, so its channels
     /// and sample rate are not known and the capture is not in the session), or never there.
     fn missing(&self, id: &str) -> CommandError {
-        if self.running.iter().any(|r| r.capture == id && !r.begun) {
+        if self.running.iter().any(|r| r.capture.id == id && !r.capture.begun) {
             return err(
                 ErrorCode::NotFound,
                 format!(
@@ -471,15 +479,15 @@ impl Engine {
         Ok(self.captures.get_mut(id).expect("checked above"))
     }
 
-    /// The view of a running capture that nobody has set (see [`Running::opened`]).
+    /// The view of a running capture that nobody has set (see [`Filling::opened`]).
     pub(crate) fn opened_view(&self, capture: &str) -> Option<(Sample, Sample)> {
-        self.running.iter().find(|r| r.capture == capture)?.opened
+        self.running.iter().find(|r| r.capture.id == capture)?.capture.opened
     }
 
     /// Makes `range` that view, if the capture is running.
     pub(crate) fn set_opened_view(&mut self, capture: &str, range: (Sample, Sample)) {
-        if let Some(r) = self.running.iter_mut().find(|r| r.capture == capture) {
-            r.opened = Some(range);
+        if let Some(r) = self.running.iter_mut().find(|r| r.capture.id == capture) {
+            r.capture.opened = Some(range);
         }
     }
 
@@ -825,7 +833,7 @@ impl Engine {
             return;
         }
         let used: u64 = self.captures.values().map(crate::guard::accounted_bytes).sum();
-        let running = self.running.iter().filter_map(|r| self.captures.get(&r.capture));
+        let running = self.running.iter().filter_map(|r| self.captures.get(&r.capture.id));
         let stores: u64 = running.map(|c| crate::guard::store_bytes(&c.store)).sum();
         self.meter.looked(now, used.saturating_sub(stores));
         let left = self.watch.record(LimitResource::Memory, now, used, g.memory_end);
@@ -835,26 +843,26 @@ impl Engine {
             readings.push((LimitResource::Disk, free, g.disk_warn, g.disk_end, left));
         }
         let mut events = Vec::new();
-        for r in self.running.iter_mut().filter(|r| r.begun && r.limit.is_none()) {
-            let Some(c) = self.captures.get_mut(&r.capture) else { continue };
+        for r in self.running.iter_mut().filter(|r| r.capture.begun && r.capture.limit.is_none()) {
+            let Some(c) = self.captures.get_mut(&r.capture.id) else { continue };
             for &(resource, amount, warn, end, left) in &readings {
                 let Some(stage) = crate::guard::stage(resource, amount, warn, end) else { continue };
-                if stage == Stage::Warning && r.warned.contains(&resource) {
+                if stage == Stage::Warning && r.capture.warned.contains(&resource) {
                     continue;
                 }
                 let ran = c.seconds(c.store.sample_count());
                 let message = crate::guard::message(resource, stage, amount, end, left, ran);
                 let stage = if stage == Stage::Ended {
-                    r.limit = Some(LimitReached { resource, message: message.clone() });
+                    r.capture.limit = Some(LimitReached { resource, message: message.clone() });
                     r.stop.stop();
                     LimitStage::Ended
                 } else {
-                    r.warned.push(resource);
+                    r.capture.warned.push(resource);
                     c.meta.notes.push(Note { level: NoteLevel::Warning, message: message.clone() });
                     LimitStage::Warning
                 };
                 events.push(Event::CaptureLimit {
-                    capture: r.capture.clone(),
+                    capture: r.capture.id.clone(),
                     resource,
                     stage,
                     amount,
@@ -902,19 +910,19 @@ impl Engine {
             self.told(r, n);
             wait = Duration::ZERO;
         }
-        let Some(c) = self.captures.get_mut(&r.capture) else { return };
+        let Some(c) = self.captures.get_mut(&r.capture.id) else { return };
         if !r.ended
             && let Some(view) = r.intake.view()
         {
             c.show(view);
         }
-        if c.store.sample_count() > r.reported || c.decoded_to() < c.store.sample_count() {
+        if c.store.sample_count() > r.capture.reported || c.decoded_to() < c.store.sample_count() {
             self.live_update(r);
         }
     }
 
     fn told(&mut self, r: &mut Running, n: News) {
-        let c = self.captures.get_mut(&r.capture);
+        let c = self.captures.get_mut(&r.capture.id);
         match (n, c) {
             (News::Begin { channels, view, sample_rate_hz }, _) => {
                 self.live_begin(r, channels, *view, sample_rate_hz)
@@ -925,11 +933,11 @@ impl Engine {
             }
             (News::Gap { at, samples }, Some(c)) => c.gaps.add(at, samples),
             (News::Note(_) | News::Trigger(_) | News::Gap { .. }, None) => {}
-            (News::Failed(why), _) => r.failed = Some(why),
-            (News::Limit { reached, amount, threshold }, _) if r.limit.is_none() => {
-                r.limit = Some(reached.clone());
+            (News::Failed(why), _) => r.capture.failed = Some(why),
+            (News::Limit { reached, amount, threshold }, _) if r.capture.limit.is_none() => {
+                r.capture.limit = Some(reached.clone());
                 self.emit(Event::CaptureLimit {
-                    capture: r.capture.clone(),
+                    capture: r.capture.id.clone(),
                     resource: reached.resource,
                     stage: LimitStage::Ended,
                     amount,
@@ -941,7 +949,7 @@ impl Engine {
             }
             (News::Limit { .. }, _) => {}
             (News::Captured { mut store, cut }, c) => {
-                r.stored = true;
+                r.capture.stored = true;
                 if let Some(c) = c {
                     // before a decoder reads on
                     if let Some(end) = cut {
@@ -957,11 +965,11 @@ impl Engine {
             }
             (News::End, _) => r.ended = true,
             // the capture was done before
-            (News::Lost, _) if r.stored => r.ended = true,
+            (News::Lost, _) if r.capture.stored => r.ended = true,
             (News::Lost, c) => {
                 r.ended = true;
                 r.stop.stop();
-                r.failed.get_or_insert_with(|| {
+                r.capture.failed.get_or_insert_with(|| {
                     "Logica had an error of its own while it took in the data, and what came in the last \
                      second before it can be missing. Please report it."
                         .into()
@@ -979,9 +987,9 @@ impl Engine {
     /// The device began: the capture joins the session and becomes the active tab.
     fn live_begin(&mut self, r: &mut Running, channels: Vec<ChannelInfo>, store: CaptureStore, rate: f64) {
         let meta = CaptureMeta {
-            id: r.capture.clone(),
-            title: r.title.clone(),
-            source: r.source.clone(),
+            id: r.capture.id.clone(),
+            title: r.capture.title.clone(),
+            source: r.capture.source.clone(),
             sample_rate_hz: rate,
             trigger: None,
             channels,
@@ -994,18 +1002,18 @@ impl Engine {
             saved_decoders: Vec::new(),
         };
         let mut meta = meta;
-        if let Some(k) = &r.keep {
+        if let Some(k) = &r.capture.keep {
             meta.notes.push(Note { level: NoteLevel::Info, message: k.describe() });
         }
-        self.add_capture(r.capture.clone(), meta, store, None, false);
-        r.opened = self.captures.get(&r.capture).map(|c| (c.view.from, c.view.to));
-        if (r.keep.is_some() || r.wanted.is_some())
-            && let Ok(c) = self.capture_mut(&r.capture)
+        self.add_capture(r.capture.id.clone(), meta, store, None, false);
+        r.capture.opened = self.captures.get(&r.capture.id).map(|c| (c.view.from, c.view.to));
+        if (r.capture.keep.is_some() || r.capture.wanted.is_some())
+            && let Ok(c) = self.capture_mut(&r.capture.id)
         {
-            let on = r.keep.as_ref().and_then(|k| k.whole_packets).unwrap_or(false);
+            let on = r.capture.keep.as_ref().and_then(|k| k.whole_packets).unwrap_or(false);
             c.whole_packets = Some(crate::starts::WholePackets { on, starts: Vec::new() });
         }
-        r.begun = true;
+        r.capture.begun = true;
         self.changed();
     }
 
@@ -1020,15 +1028,15 @@ impl Engine {
     /// While a trigger is looked for, only its intake knows what is still needed, as the trigger can
     /// have fired in samples that this side has not seen.
     fn ring(&mut self, r: &Running, ended: bool) {
-        let Some(c) = self.captures.get_mut(&r.capture) else { return };
+        let Some(c) = self.captures.get_mut(&r.capture.id) else { return };
         let count = c.store.sample_count();
         // at least what decoders may be behind by
         let mut spare = 0;
-        let from = if r.wanted.is_some() {
+        let from = if r.capture.wanted.is_some() {
             // next to nothing may be asked for, but whole chunks are dropped
             spare = CHUNK_SAMPLES;
             r.intake.free_to().min(count)
-        } else if let Some(keep) = &r.keep {
+        } else if let Some(keep) = &r.capture.keep {
             let from = keep.first_by_seconds(c.meta.sample_rate_hz, count);
             let bytes = keep.megabytes.map(|mb| c.store.keep_bytes_from(mb.saturating_mul(1_000_000)));
             from.max(bytes.unwrap_or(0))
@@ -1055,7 +1063,8 @@ impl Engine {
                 if let Some(p) = d.position().filter(|&p| p < least).or(below) {
                     d.live = None;
                     d.result.notes.push(note(p));
-                    stopped.push(Event::DecoderUpdated { capture: r.capture.clone(), decoder: id.clone() });
+                    stopped
+                        .push(Event::DecoderUpdated { capture: r.capture.id.clone(), decoder: id.clone() });
                     at.insert(id, p);
                 }
             }
@@ -1063,7 +1072,7 @@ impl Engine {
                 if let Some(p) = a.position().filter(|&p| p < least) {
                     a.live = None;
                     a.result.notes.push(note(p));
-                    stopped.push(Event::AnalogUpdated { capture: r.capture.clone(), analog: id.clone() });
+                    stopped.push(Event::AnalogUpdated { capture: r.capture.id.clone(), analog: id.clone() });
                 }
             }
         }
@@ -1092,16 +1101,17 @@ impl Engine {
 
     /// Advances the live decoders of `r`'s capture and reports its progress.
     fn live_update(&mut self, r: &mut Running) {
-        let Some(c) = self.captures.get(&r.capture) else { return };
+        let Some(c) = self.captures.get(&r.capture.id) else { return };
         let samples = c.store.sample_count();
-        let (updated, analog) = self.catch_up(&r.capture, &mut r.slice, POLL_BUDGET);
+        let (updated, analog) = self.catch_up(&r.capture.id, &mut r.capture.slice, POLL_BUDGET);
         self.ring(r, false);
-        if samples != r.reported {
-            r.reported = samples;
-            let fraction = (r.samples > 0).then(|| (samples as f64 / r.samples as f64).min(1.0));
-            self.emit(Event::CaptureProgress { capture: r.capture.clone(), samples, fraction });
+        if samples != r.capture.reported {
+            r.capture.reported = samples;
+            let fraction =
+                (r.capture.samples > 0).then(|| (samples as f64 / r.capture.samples as f64).min(1.0));
+            self.emit(Event::CaptureProgress { capture: r.capture.id.clone(), samples, fraction });
         }
-        self.decoded_more(&r.capture, updated, analog);
+        self.decoded_more(&r.capture.id, updated, analog);
     }
 
     /// Lets the decoders and channels that follow `capture` read on, for `budget` or one part more.
@@ -1212,13 +1222,13 @@ impl Engine {
         }
         let began = Instant::now();
         while began.elapsed() < wait
-            && self.captures.get(&r.capture).is_some_and(|c| c.decoded_to() < c.store.sample_count())
+            && self.captures.get(&r.capture.id).is_some_and(|c| c.decoded_to() < c.store.sample_count())
         {
             self.live_update(&mut r);
         }
         // a ring capture ends with what it keeps, whatever its decoders have yet to read
         self.ring(&r, true);
-        let rest = Rest { capture: r.capture.clone(), slice: r.slice };
+        let rest = Rest { capture: r.capture.id.clone(), slice: r.capture.slice };
         // a panic took the devices with it: their handles never come back
         let (back, result) = r.handle.join().unwrap_or_else(|_| {
             let outputs = r.devices.iter().filter_map(|id| self.devices.get(id));
@@ -1245,37 +1255,45 @@ impl Engine {
         if let Err(why) = &mut result {
             let gone = r.devices.iter().filter(|id| crate::cmd::devices::drop_gone(self, id)).count();
             if gone > 0 {
-                *why = if r.begun { unplugged_during(why) } else { crate::cmd::devices::UNPLUGGED.into() };
+                *why = if r.capture.begun {
+                    unplugged_during(why)
+                } else {
+                    crate::cmd::devices::UNPLUGGED.into()
+                };
             }
         }
-        if !r.begun {
-            let why =
-                r.failed.clone().or(result.err()).unwrap_or_else(|| "The device delivered no data.".into());
-            crate::cmd::files::remove_working(self, &r.capture);
-            self.capture_failed(&r.capture, &why);
+        if !r.capture.begun {
+            let why = r
+                .capture
+                .failed
+                .clone()
+                .or(result.err())
+                .unwrap_or_else(|| "The device delivered no data.".into());
+            crate::cmd::files::remove_working(self, &r.capture.id);
+            self.capture_failed(&r.capture.id, &why);
             self.changed();
             return Some(why);
         }
         if self.ending.began() {
-            self.quit_ended.push(r.capture.clone());
+            self.quit_ended.push(r.capture.id.clone());
         }
         match result {
             Ok(outcome) => {
-                let failed = r.failed.clone();
-                let c = self.captures.get(&r.capture);
+                let failed = r.capture.failed.clone();
+                let c = self.captures.get(&r.capture.id);
                 // the intake stopped the device once all was there that was to follow the trigger
                 let stopped = outcome.stopped && !c.is_some_and(|c| c.store.is_finished());
-                let end = r.wanted.as_ref().and_then(|w| w.end(c?.meta.trigger?));
+                let end = r.capture.wanted.as_ref().and_then(|w| w.end(c?.meta.trigger?));
                 let samples = outcome.samples.min(end.unwrap_or(Sample::MAX));
-                self.end_live(rest, wait, Some(samples), stopped, failed, r.limit.clone());
-                self.show_whole(&r.capture, r.opened);
+                self.end_live(rest, wait, Some(samples), stopped, failed, r.capture.limit.clone());
+                self.show_whole(&r.capture.id, r.capture.opened);
                 // after the capture is said to be done, as a look takes a moment
-                crate::cmd::held::after_capture(self, &r.capture, &r.devices);
+                crate::cmd::held::after_capture(self, &r.capture.id, &r.devices);
             }
             Err(e) => {
-                let failed = Some(r.failed.clone().unwrap_or(e));
-                self.end_live(rest, wait, None, true, failed, r.limit.clone());
-                self.show_whole(&r.capture, r.opened);
+                let failed = Some(r.capture.failed.clone().unwrap_or(e));
+                self.end_live(rest, wait, None, true, failed, r.capture.limit.clone());
+                self.show_whole(&r.capture.id, r.capture.opened);
             }
         }
         None
@@ -1376,7 +1394,7 @@ impl Engine {
 
     /// Stops the capture running into `capture`, if one is, and ends it.
     pub(crate) fn stop_capture_of(&mut self, capture: &str) {
-        if let Some(k) = self.running.iter().position(|r| r.capture == capture) {
+        if let Some(k) = self.running.iter().position(|r| r.capture.id == capture) {
             let r = self.running.remove(k);
             r.stop.stop();
             self.finish_running(r, Duration::ZERO);

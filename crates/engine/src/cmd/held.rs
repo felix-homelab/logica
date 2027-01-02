@@ -137,12 +137,12 @@ pub(crate) fn after_capture(e: &mut Engine, capture: &str, devices: &[String]) {
     for id in devices {
         let (Some(c), Some(d)) = (e.captures.get(capture), e.devices.get(id)) else { return };
         let (steady, moved): (Vec<_>, Vec<_>) = d
-            .channels
+            .channels()
             .iter()
             .enumerate()
             .map(|(k, &channel)| (steady_high(&c.store, slot + k), channel))
             .partition(|(high, _)| *high);
-        slot += d.channels.len();
+        slot += d.channels().len();
         let channels =
             |list: Vec<(bool, u32)>| list.into_iter().map(|(_, channel)| channel).collect::<Vec<_>>();
         seen.push((id.clone(), channels(steady), channels(moved)));
