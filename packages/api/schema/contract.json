@@ -6346,6 +6346,10 @@
             "integer",
             "null"
           ]
+        },
+        "whole": {
+          "description": "Show all that is kept of the capture; `from` and `to` override it. A running capture given\nthis view still shows all of it when it ends. The undo of a view set while capturing uses it.",
+          "type": "boolean"
         }
       },
       "required": [
