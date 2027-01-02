@@ -1,7 +1,7 @@
 //! The intake of a running capture ([ADR 0024](../../../docs/adr/0024-the-intake-owns-a-running-captures-store.md)):
 //! it owns the capture's store, writes into it what the device delivers, and shows the engine a
 //! view of it. The engine learns of everything else as [`News`], in order, and gets the store back
-//! at the end. The intake never needs the engine, so no command can hold it up.
+//! when the capture is done. The intake never needs the engine, so no command can hold it up.
 
 use std::io;
 use std::path::PathBuf;
@@ -20,6 +20,7 @@ use logica_device::realtime::step_aside;
 
 use crate::guard::{GuardConfig, Meter, Stage, message, stage, store_bytes};
 use crate::live::{Delivery, Feed};
+use crate::search::{Fired, Seeker, Wanted};
 
 /// How often the engine gets a newer view. A view makes the store copy the chunk each busy channel
 /// is writing (2 MiB at most), once.
@@ -33,8 +34,9 @@ pub enum News {
         sample_rate_hz: f64,
     },
     Note(Note),
-    /// The sample the hardware trigger fired at.
-    Trigger(Sample),
+    /// The analyser's trigger fired, or the one Logica looks for, which alone can say what was lost
+    /// there.
+    Trigger(Fired),
     /// Samples the device lost. A view that reaches past `at` comes later.
     Gap {
         at: Sample,
@@ -48,9 +50,16 @@ pub enum News {
         amount: u64,
         threshold: u64,
     },
-    /// The device is done and everything it delivered is in the store, which the engine owns from
-    /// now on; `None` when the device never began.
-    End(Option<Box<CaptureStore>>),
+    /// The capture is done and everything that is in it is in the store, which the engine owns from
+    /// now on. No view follows; notes of the device still can. It never comes when the device never
+    /// began.
+    Captured {
+        store: Box<CaptureStore>,
+        /// Where the capture ends, if the store has more than that.
+        cut: Option<Sample>,
+    },
+    /// The device is done, and so is the intake.
+    End,
     /// The intake is gone without its store. The last view has what arrived until then.
     Lost,
 }
@@ -62,6 +71,8 @@ struct Slot {
     view: Mutex<Option<CaptureStore>>,
     /// The first sample a ring capture still needs.
     keep_from: AtomicU64,
+    /// The first sample that the search for a trigger still needs ([`Seeker::free_to`]).
+    free_to: AtomicU64,
     /// The engine let go of the capture.
     gone: AtomicBool,
 }
@@ -145,21 +156,29 @@ impl RandomAccess for Aside {
     }
 }
 
-/// The side that takes in data.
-pub struct Intake {
-    feed: Feed,
+/// What belongs to one capture.
+struct Current {
     /// Where the store goes, until the device begins.
     target: Option<StoreTarget>,
     store: Option<CaptureStore>,
-    stop: StopSignal,
-    news: Sender<News>,
-    slot: Arc<Slot>,
+    /// The search for its trigger, if Logica looks for it.
+    seeker: Option<Seeker>,
+    rate: f64,
     failed: bool,
     /// Where the last view ends, and when it was made.
     shown_to: Sample,
     shown: Option<Instant>,
+}
+
+/// The side that takes in data.
+pub struct Intake {
+    feed: Feed,
+    /// The capture that takes the data, until it is done. Data after that is left out.
+    current: Option<Current>,
+    stop: StopSignal,
+    news: Sender<News>,
+    slot: Arc<Slot>,
     guard: Guard,
-    rate: f64,
     /// When it looked at the limits last, and whether one was reached.
     looked: Instant,
     limit: bool,
@@ -172,7 +191,9 @@ impl Intake {
     }
 
     fn fail(&mut self, why: String) {
-        self.failed = true;
+        if let Some(current) = &mut self.current {
+            current.failed = true;
+        }
         self.stop.stop();
         self.tell(News::Failed(why));
     }
@@ -185,35 +206,66 @@ impl Intake {
         let step = match self.feed.recv_timeout(wait) {
             Ok(d) => {
                 self.take(d);
+                self.seek();
                 Step::Took
             }
             Err(RecvTimeoutError::Timeout) => Step::Nothing,
             Err(RecvTimeoutError::Disconnected) => Step::Done,
         };
-        if let Some(store) = &mut self.store {
-            store.drop_before(self.slot.keep_from.load(Ordering::Acquire));
-            let count = store.sample_count();
-            if count > self.shown_to && self.shown.is_none_or(|t| t.elapsed() >= VIEW_EVERY) {
-                let mut view = self.slot.view();
-                if view.is_none() || self.shown.is_none_or(|t| t.elapsed() >= VIEW_ANYWAY) {
-                    *view = Some(store.reader());
-                    (self.shown_to, self.shown) = (count, Some(Instant::now()));
-                }
-            }
-        }
+        self.show();
         self.look();
         step
     }
 
+    /// Looks for the trigger in what has come, and says what may be dropped.
+    fn seek(&mut self) {
+        let Some(c) = self.current.as_mut().filter(|c| !c.failed) else { return };
+        let (Some(seeker), Some(store)) = (&mut c.seeker, &c.store) else { return };
+        let looked = seeker.look(store);
+        self.slot.free_to.store(seeker.free_to(), Ordering::Release);
+        let whole = seeker.end().is_some_and(|end| store.sample_count() >= end);
+        match looked {
+            Ok(Some(fired)) => self.tell(News::Trigger(fired)),
+            Ok(None) => {}
+            Err(e) => return self.fail(format!("Logica could not go on looking for the trigger: {e}")),
+        }
+        if whole {
+            self.finished();
+        }
+    }
+
+    /// The capture has all it is to have, while the device still sends. What follows it is decided
+    /// here and nowhere else: nothing, so the device stops.
+    fn finished(&mut self) {
+        self.hand_over();
+        self.stop.stop();
+    }
+
+    /// Drops what the engine does not need any more, and gives it a newer view when it is time.
+    fn show(&mut self) {
+        let Some(c) = &mut self.current else { return };
+        let Some(store) = &mut c.store else { return };
+        store.drop_before(self.slot.keep_from.load(Ordering::Acquire));
+        let count = store.sample_count();
+        if count > c.shown_to && c.shown.is_none_or(|t| t.elapsed() >= VIEW_EVERY) {
+            let mut view = self.slot.view();
+            if view.is_none() || c.shown.is_none_or(|t| t.elapsed() >= VIEW_ANYWAY) {
+                *view = Some(store.reader());
+                (c.shown_to, c.shown) = (count, Some(Instant::now()));
+            }
+        }
+    }
+
     /// Ends the capture at a limit when the engine is too busy to do it.
     fn look(&mut self) {
-        let (Some(store), false) = (&self.store, self.limit) else { return };
+        let (Some(c), false) = (&self.current, self.limit) else { return };
+        let Some(store) = &c.store else { return };
         let now = Instant::now();
         if now.duration_since(self.looked) < self.guard.config.every.max(TICK) {
             return;
         }
         self.looked = now;
-        if let Some((reached, amount, threshold)) = self.guard.reached(store, self.rate, now) {
+        if let Some((reached, amount, threshold)) = self.guard.reached(store, c.rate, now) {
             self.limit = true;
             self.stop.stop();
             self.tell(News::Limit { reached, amount, threshold });
@@ -221,26 +273,35 @@ impl Intake {
     }
 
     fn take(&mut self, d: Delivery) {
+        let d = match d {
+            Delivery::Note(n) => return self.tell(News::Note(n)),
+            Delivery::Trigger(at) => return self.tell(News::Trigger(Fired { at, lost: None })),
+            d => d,
+        };
+        // what comes after a failure would leave a gap
+        let Some(c) = self.current.as_mut().filter(|c| !c.failed) else { return };
         match d {
-            Delivery::Note(n) => self.tell(News::Note(n)),
-            Delivery::Trigger(at) => self.tell(News::Trigger(at)),
-            // what comes after a failure would leave a gap
-            _ if self.failed => {}
-            Delivery::Gap { at, samples } => self.tell(News::Gap { at, samples }),
+            Delivery::Gap { at, samples, slots } => {
+                if let Some(seeker) = &mut c.seeker {
+                    seeker.gap(at, samples, slots.as_ref());
+                }
+                self.tell(News::Gap { at, samples });
+            }
             Delivery::Begin { channels, initial, sample_rate_hz } => {
-                let Some(target) = self.target.take() else {
+                let Some(target) = c.target.take() else {
                     return self.fail("The device began the capture twice.".into());
                 };
                 match target.create(&initial) {
                     Ok(store) => {
-                        self.tell(News::Begin { channels, view: Box::new(store.reader()), sample_rate_hz });
-                        (self.store, self.rate) = (Some(store), sample_rate_hz);
+                        let view = Box::new(store.reader());
+                        (c.store, c.rate) = (Some(store), sample_rate_hz);
+                        self.tell(News::Begin { channels, view, sample_rate_hz });
                     }
                     Err(e) => self.fail(e.to_string()),
                 }
             }
             data => {
-                let Some(store) = &mut self.store else {
+                let Some(store) = &mut c.store else {
                     return self.fail("The device sent data before it began the capture.".into());
                 };
                 if let Err(e) = data.apply(store) {
@@ -255,9 +316,20 @@ impl Intake {
         }
     }
 
+    /// The capture is done: the engine gets its store, and cuts it. A cut here would take the chunks
+    /// that are not in the file yet from the view a command may be reading (`CaptureStore::reader`).
+    fn hand_over(&mut self) {
+        let Some(Current { store: Some(store), seeker, .. }) = self.current.take() else { return };
+        let cut = seeker.and_then(|s| s.end()).filter(|&end| store.sample_count() >= end);
+        // a view that the engine has not taken is older than the store
+        self.slot.view().take();
+        self.tell(News::Captured { store: Box::new(store), cut });
+    }
+
+    /// The device is done.
     fn end(&mut self) {
-        let store = self.store.take().map(Box::new);
-        self.tell(News::End(store));
+        self.hand_over();
+        self.tell(News::End);
     }
 }
 
@@ -273,9 +345,17 @@ impl Handle {
     /// An intake on a thread of its own, which takes in data whatever the engine does. When the
     /// thread panics, its store, its feed (so the device ends) and its news go in that order, and
     /// the engine reads [`News::Lost`].
-    pub fn on_a_thread(feed: Feed, target: StoreTarget, stop: StopSignal, guard: Guard) -> Handle {
+    ///
+    /// Given what is `wanted`, either intake looks for that trigger.
+    pub fn on_a_thread(
+        feed: Feed,
+        target: StoreTarget,
+        stop: StopSignal,
+        guard: Guard,
+        wanted: Option<Wanted>,
+    ) -> Handle {
         let target = StoreTarget { backing: Arc::new(Aside(target.backing)), ..target };
-        let (news, slot, mut intake) = intake(feed, target, stop, guard);
+        let (news, slot, mut intake) = intake(feed, target, stop, guard, wanted);
         std::thread::spawn(move || {
             // off again when the thread ends, however it does
             let _keep_up = logica_device::realtime::keep_up();
@@ -287,8 +367,14 @@ impl Handle {
 
     /// An intake that works when the engine lets it ([`Handle::work`]), as it did up to Logica
     /// 0.2 (`LOGICA_INTAKE=poll`, for one release).
-    pub fn polled(feed: Feed, target: StoreTarget, stop: StopSignal, guard: Guard) -> Handle {
-        let (news, slot, intake) = intake(feed, target, stop, guard);
+    pub fn polled(
+        feed: Feed,
+        target: StoreTarget,
+        stop: StopSignal,
+        guard: Guard,
+        wanted: Option<Wanted>,
+    ) -> Handle {
+        let (news, slot, intake) = intake(feed, target, stop, guard, wanted);
         Handle { news, slot, intake: Some(Box::new(intake)) }
     }
 
@@ -338,6 +424,12 @@ impl Handle {
         self.slot.view().take()
     }
 
+    /// The first sample that may still be needed while a trigger is looked for, and of what is kept
+    /// once it fired. It can lie past the newest view.
+    pub fn free_to(&self) -> Sample {
+        self.slot.free_to.load(Ordering::Acquire)
+    }
+
     /// Lets the store forget what is before `first`.
     pub fn keep_from(&self, first: Sample) {
         self.slot.keep_from.store(first, Ordering::Release);
@@ -355,21 +447,25 @@ fn intake(
     target: StoreTarget,
     stop: StopSignal,
     guard: Guard,
+    wanted: Option<Wanted>,
 ) -> (Receiver<News>, Arc<Slot>, Intake) {
     let (tx, news) = channel();
     let slot = Arc::new(Slot::default());
     let intake = Intake {
         feed,
-        target: Some(target),
-        store: None,
+        current: Some(Current {
+            target: Some(target),
+            store: None,
+            seeker: wanted.map(Seeker::new),
+            rate: 0.0,
+            failed: false,
+            shown_to: 0,
+            shown: None,
+        }),
         stop,
         news: tx,
         slot: slot.clone(),
-        failed: false,
-        shown_to: 0,
-        shown: None,
         guard,
-        rate: 0.0,
         looked: Instant::now(),
         limit: false,
     };
