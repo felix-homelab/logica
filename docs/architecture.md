@@ -111,7 +111,8 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
   error says it is gone. An entry is a few small JSON values and holds no capture data; measured
   in a soak, one costs about 1.8 KB, so a full history holds about 20 MB (older engines, before
   the cap, grew by that much per 550 entries without end).
-- Hardware commands (`device.configure`, `capture.start`, `output.*`) need the device's lease. The
+- Hardware commands (`device.configure`, `capture.start`, `output.*`, `device.checkInputs`,
+  `device.reload`) need the device's lease. The
   first actor to use a device holds it; others get a clear "in use by …" error. The person can take
   the lease at any time. Analysis state has no locks: last writer wins, visible and undoable.
 - A driver that panics during a capture leaves no handle to use. The engine disconnects the device
@@ -123,6 +124,16 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
   The engine asks after a failure, before `device.connect` and `device.configure` use the handle, and at
   `device.list`. It then closes the handle, frees the lease and sends `device.disconnected`, and the next
   connect opens the device anew.
+- A DLA with Logica's firmware can hold inputs HIGH whatever is on their wires (#449). A driver that
+  can tell says which (`Device::held_inputs`; for the DLA, 1 ms of every input at the highest
+  threshold, about 9 V, so a signal above that looks the same), and the device list has them
+  (`heldInputs`, event `device.inputs`). The engine asks once when connecting, and after a capture
+  only when an enabled input stayed HIGH from start to end and is held by what it knows (or it knows
+  nothing): a healthy input does not become held while the analyser keeps its supply, and a held one
+  that reads LOW or shows an edge is free without asking. `device.checkInputs` asks on request.
+  `device.reload` loads the FPGA's design anew, which frees held inputs whose wires are off or LOW,
+  switches every output off, leaves threshold and settings as they were, and asks again. Neither runs
+  during a capture. One that fails leaves the list as it was and says so. Reloading writes nothing to flash, so it is no `firmware` command.
 
 ## Repository layout
 
@@ -217,7 +228,7 @@ with what the store counts it holds (`CaptureStore::resident_bytes`, the cache's
   with neither is a stop by the person), `capture.limit` (the capture guard's warning
   and end, ADR 0018), `decoder.updated`
   and `analog.updated` (also on undo, redo, open and close), `view.changed`, `lease.changed`,
-  `device.disconnected`, `command.executed`, and `state.changed`, which tells a window to read the
+  `device.disconnected`, `device.inputs`, `command.executed`, and `state.changed`, which tells a window to read the
   session again after any recorded command, undo, redo or lease change.
 - Versioned: `apiVersion` ("major.minor") in the handshake; additive changes only within a major
   version.

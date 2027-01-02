@@ -79,6 +79,8 @@ const LOOK: Duration = Duration::from_millis(250);
 /// Once the samples come, a design sends a block at least every 1.3 ms: this long without one
 /// and the capture has failed. Before a trigger fires nothing comes, for as long as it takes.
 const SILENCE: Duration = Duration::from_secs(3);
+/// The same for the look for held inputs, during which the person waits with the engine.
+const LOOK_SILENCE: Duration = Duration::from_secs(1);
 
 /// Whether the firmware described can capture with a design: on USB 3, relaying, and sending
 /// the design its start.
@@ -1441,6 +1443,10 @@ pub struct OurAnalyser<L: Link + Send> {
     board: Option<ThresholdCaps>,
     /// The threshold's duty and sign of the last start the design took; not known after opening.
     threshold_set: Option<(u16, bool)>,
+    /// The capture that runs is a look for held inputs, at the highest threshold (`held.rs`).
+    looking: bool,
+    /// The threshold was set without the wait for the inputs to follow: the next capture waits.
+    unsettled: bool,
     /// Waits for a new threshold to settle; the tests count what it is asked for.
     pause: fn(Duration),
     /// Where a bench program reads how the stages did.
@@ -1488,6 +1494,8 @@ impl<L: Link + Send> OurAnalyser<L> {
             #[allow(clippy::cast_possible_truncation)]
             nonce: RandomState::new().hash_one(0u8) as u16,
             threshold_set: None,
+            looking: false,
+            unsettled: false,
             pause: std::thread::sleep,
             bench: Bench::default(),
         }
@@ -1588,13 +1596,16 @@ impl<L: Link + Send> OurAnalyser<L> {
         if let Some(level) = level {
             (setting.duty, setting.sign) = (level.duty, level.sign);
         }
+        if self.looking {
+            (setting.duty, setting.sign) = held::HIGHEST;
+        }
         Ok((setting, level))
     }
 
     /// How long the inputs take to follow a start with `setting`: the board's time where the design
     /// does not say it, and none when the design has that threshold already.
     fn settling(&self, setting: InputsSetting) -> Option<Duration> {
-        (self.threshold_set != Some((setting.duty, setting.sign)))
+        (self.unsettled || self.threshold_set != Some((setting.duty, setting.sign)))
             .then(|| self.threshold().map_or_else(threshold::board_settles, |offered| offered.settle()))
     }
 
@@ -1814,6 +1825,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             }
         }
         self.threshold_set = set;
+        self.unsettled = false;
         // The start sets the threshold at once, and sampling begins with the relay's first credit
         // (gateware/stream): waiting between them, no sample is taken at a level on its way.
         if let Some(settle) = settle {
@@ -1844,6 +1856,7 @@ impl<L: Link + Send> OurAnalyser<L> {
         // The stream goes through the intake's stages on threads of their own (`stages`); this
         // thread only reads the link and hands the pieces on.
         let sequencer = Sequencer::with_start(width, rule).reading_changes(changes);
+        let silence = if self.looking { LOOK_SILENCE } else { SILENCE };
         let mut live = Live::new(self.outputs.as_mut(), self.queue.as_ref());
         let (read, outcome) = stages::run_with(sequencer, feeder, sink, |feed| {
             firmware.relay_beside(PACKETS, bursts, per_second, LOOK, &mut live, &mut |piece| {
@@ -1858,10 +1871,10 @@ impl<L: Link + Send> OurAnalyser<L> {
                     }
                     quiet += LOOK;
                     let waiting = waits_for_trigger && !feed.started();
-                    if !waiting && quiet >= SILENCE {
+                    if !waiting && quiet >= silence {
                         wrong = Some(DeviceError::new(format!(
                             "Nothing came from the analyser for {} s: the capture design stopped sending.",
-                            SILENCE.as_secs()
+                            silence.as_secs()
                         )));
                         return false;
                     }
@@ -1874,7 +1887,10 @@ impl<L: Link + Send> OurAnalyser<L> {
         let mut flow = outcome.flow;
         let fired = outcome.fired;
         let feeder = outcome.feeder;
-        if let Some(message) = self.unread_report.take() {
+        // a look drops what a capture says, so this waits for the person's next one
+        if !self.looking
+            && let Some(message) = self.unread_report.take()
+        {
             sink.note(Note { level: NoteLevel::Warning, message });
         }
         // Whatever happened, the design stops; a stop that does not go is not what the person
@@ -2156,6 +2172,18 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
         set
     }
 
+    fn held_inputs(&mut self) -> Result<Option<Vec<u32>>, DeviceError> {
+        self.look()
+    }
+
+    fn can_reload(&self) -> bool {
+        self.reloads()
+    }
+
+    fn reload_fpga(&mut self) -> Result<(), DeviceError> {
+        self.reload()
+    }
+
     fn output_state(&self, index: u32) -> Option<Output> {
         self.outputs.as_ref()?.state(index)
     }
@@ -2188,6 +2216,8 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
         let _ = self.outputs_off();
     }
 }
+
+mod held;
 
 #[cfg(test)]
 mod tests;

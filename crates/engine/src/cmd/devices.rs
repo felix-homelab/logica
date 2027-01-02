@@ -34,6 +34,11 @@ pub struct DeviceEntry {
     /// Why the engine disconnected it by itself (it was unplugged, or its driver stopped
     /// unexpectedly), until it is connected again. Its outputs are then not known to be off.
     pub disconnected_why: Option<String>,
+    /// The connected analyser's inputs that it holds HIGH whatever is on their wires (or whose
+    /// signal is above the highest threshold, about 9 V); empty when none. Absent when the device
+    /// is not connected or cannot tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_inputs: Option<Vec<u32>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -97,6 +102,7 @@ fn entries_of(e: &Engine) -> Vec<DeviceEntry> {
             capturing: e.running.iter().any(|r| r.devices.contains(&info.id)),
             outputs: e.devices.get(&info.id).map(|d| d.outputs.clone()).unwrap_or_default(),
             disconnected_why: e.lost.get(&info.id).cloned(),
+            held_inputs: e.devices.get(&info.id).and_then(|d| d.held.clone()),
         })
         .collect()
 }
@@ -235,7 +241,10 @@ pub(crate) fn drop_gone(e: &mut Engine, id: &str) -> bool {
 
 fn open(e: &mut Engine, id: &str) -> Result<(), CommandError> {
     let k = e.catalogue.iter().find(|c| c.1.id == id).map(|c| c.0).unwrap_or(0);
-    let dev = e.drivers[k].open(id).map_err(|x| err(ErrorCode::Failed, x.0))?;
+    let mut dev = e.drivers[k].open(id).map_err(|x| err(ErrorCode::Failed, x.0))?;
+    // once for this connection, about 0.12 s with the analysers that can tell; a failure is no
+    // claim either way, and shows itself with the next command
+    let held = dev.held_inputs().ok().flatten();
     // drivers switch their outputs off when they open a device (ADR 0008)
     let outputs = (0..dev.capabilities().outputs)
         .map(|index| Output { index, enabled: false, frequency_hz: 1_000.0, duty_percent: 50.0 })
@@ -252,8 +261,10 @@ fn open(e: &mut Engine, id: &str) -> Result<(), CommandError> {
             channels: Vec::new(),
             outputs,
             output_queue,
+            held,
         },
     );
+    crate::cmd::held::say(e, id);
     Ok(())
 }
 
@@ -311,7 +322,10 @@ pub(crate) fn read_outputs(d: &mut OpenDevice) {
     }
 }
 
-fn connected_device<'a>(e: &'a mut Engine, device: &str) -> Result<&'a mut OpenDevice, CommandError> {
+pub(crate) fn connected_device<'a>(
+    e: &'a mut Engine,
+    device: &str,
+) -> Result<&'a mut OpenDevice, CommandError> {
     let lost = e.lost.get(device);
     e.devices.get_mut(device).ok_or_else(|| {
         let why = lost.map_or_else(|| format!("Connect {device} first with device.connect."), Clone::clone);
