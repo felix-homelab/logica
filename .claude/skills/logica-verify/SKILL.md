@@ -50,7 +50,7 @@ Measured on 2027-01-02, three times each, in seconds; the Mac with `-j 2` while 
 | running the tests | 292 to 330 | | 595 to 632; 8 cores: 521 to 532 |
 | clippy and compiling the tests after an edit | 14 to 40 | | 8 cores: 242 to 263 |
 | `npm run build`, fresh worktree | 110 to 141 | 202 to 223 | 36 to 37 |
-| emulator; `packer` and `stream` simulation | 18 to 33; 36 to 58; 230 to 358 | 61 to 67 | 58 to 60; 144 to 150; 860 to 885 |
+| emulator; `packer` and `stream` simulation | 18 to 33; 36 to 58; 230 to 358 | 61 to 67 | 58 to 60; 144 to 150; 813 to 885 |
 
 Server times are with 4 cores, the simulations with 1. So:
 
