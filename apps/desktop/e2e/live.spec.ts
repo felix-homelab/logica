@@ -382,3 +382,42 @@ test('a ring capture starts its decoders at whole packets, dims what is before, 
     vla.proc.kill();
   }
 });
+
+// issues #519 and #520: both kinds of capture opened empty, or showing only their first part
+test('a capture started by a command and a short one from the Capture button open showing all of it', async () => {
+  test.setTimeout(300_000);
+  const vla = await analyser();
+  try {
+    const { app, page, dataDir } = await start([], { env: { LOGICA_VLA: vla.at } });
+    await expect(page.getByText('Virtual analyser: Bench').first()).toBeVisible({ timeout: 15_000 });
+    const agent = await Agent.connect(dataDir, 'viewer');
+    const { devices } = await agent.command<{ devices: { info: { id: string } }[] }>('device.list', {});
+    const device = devices.find((d) => d.info.id.startsWith('vla/'))!.info.id;
+    await agent.command('device.connect', { device });
+    await agent.command('device.configure', { device, config: { channels: [0, 1], sampleRateHz: 100e6, samples: 10_000_000, mode: 'stream' } });
+    await agent.command('capture.start', { device, title: 'By command' });
+    const description = page.locator('#wave-description');
+    await expect(description).toContainText('By command: 0 s to 100 ms.', { timeout: 30_000 });
+    await shot(page, 'capture-by-command');
+    await agent.command('device.disconnect', { device });
+
+    // short enough that it can end before the window has heard how far it is
+    await page.getByRole('button', { name: /^Analy[sz]er/ }).first().click();
+    const panel = page.getByRole('complementary', { name: 'Analyser' });
+    for (const ms of ['10', '30']) {
+      await panel.getByRole('textbox', { name: 'Duration' }).fill(ms);
+      await page.keyboard.press('Tab');
+      await panel.getByRole('button', { name: 'Capture', exact: true }).click();
+      await expect(page.getByRole('group', { name: 'Live capture' })).toHaveCount(0, { timeout: 30_000 });
+      await expect(description).toContainText(`Live: Bench: 0 s to ${ms} ms.`);
+      // and stays so: the window tells the engine the view it kept
+      await page.waitForTimeout(500);
+      const s = await agent.command<{ active: string; captures: { id: string; sampleCount: number; view: { from: number; to: number } }[] }>('session.get', {});
+      const c = s.captures.find((c) => c.id === s.active)!;
+      expect([c.view.from, c.view.to]).toEqual([0, c.sampleCount]);
+    }
+    await app.close();
+  } finally {
+    vla.proc.kill();
+  }
+});

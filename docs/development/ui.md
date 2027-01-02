@@ -286,7 +286,10 @@ command exists for agents and the command line too (ADR 0001).
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
   waveform room in a small window; the sizes are remembered.
 - Live capture: the capture appears as a tab at once and the view follows the newest data until
-  the person looks back; "Follow", "Stay here" and "Stop capture". The setting "A new capture"
+  the person looks back; "Follow", "Stay here" and "Stop capture". When it ends, a view that
+  was still following ends on its last sample (a short capture is shown whole), and one the
+  person moved stays; a capture nobody set a view of, such as one the window never saw running,
+  shows all it kept. The setting "A new capture"
   says what a capture started in the window does with the one in front: it opens a new tab (the
   usual), or it replaces the capture in front, closing it without a question once the new one
   has started. Only a finished capture from an analyser that was never saved to a file is
