@@ -19,6 +19,8 @@ node scripts/firmware-image.mjs target/riscv32imac-unknown-none-elf/firmware/log
 - Limit **61,440 bytes**. Code above 64 KiB runs several times slower on this board and the link
   fails above it. The image is built for speed on purpose (built for size, the relay lost
   throughput); the README says the current size. Report the new size and CRC-32 the script prints.
+- Build it on this Mac: it takes 2 seconds, and the emulator half of what it takes on the build server.
+  The image is the same byte for byte on both.
 - To write the flashable file: add `--bin firmware.bin` (a bench file, never committed).
 - The bootloader is a different crate: `cargo build -p logica-dla-bootloader --profile firmware
   --target riscv32imac-unknown-none-elf`, then `node scripts/firmware-image.mjs <elf> --limit 4096`.
