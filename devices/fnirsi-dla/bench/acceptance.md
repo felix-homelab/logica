@@ -100,7 +100,7 @@ then the held, missing and doubled stretches, then the verdict.
 | *carries the signal of INj* | two wires are swapped |
 | *held* | no edge where some were due: what a drop looks like. An error unless the analyser reports at least as many places and samples. The step a drop begins or ends in is judged too: only what held levels explain is forgiven |
 | *short drops* | errors that levels held for a few samples explain, with too few edges missing to be sure. They count as errors unless the analyser reports that many drops more than were held |
-| *missing*, *doubled* | the pattern goes on elsewhere: samples left out of the capture, or sent twice, with about how many. In `loop` at 75 MS/s and less one sample is enough once the clocks' rate is known (0.1 s), by the mean of all edges |
+| *missing*, *doubled* | the pattern goes on elsewhere: samples left out of the capture, or sent twice, with about how many. In `loop` at 75 MS/s and less one sample is enough, faster a stretch longer than 8 ns, by the mean of all edges, once the clocks' rate is known (0.2 s into the signal). A stretch within the tolerance is not named before that: from 0.1 s it shows as edges out of place, earlier it may pass |
 | *the pattern was found at step ...*, again and again, then `FAILED` | the analyser runs the design `fast release pattern`, which ignores the inputs: load `fast release` |
 | *not found* | the next edges are nowhere within 65,536 steps: check kind, rate and start value |
 
