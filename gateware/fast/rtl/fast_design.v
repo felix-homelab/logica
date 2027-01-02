@@ -68,6 +68,13 @@
 // PLAIN_FROM / 128 (15: always changes), 22:18 PRESSED_LOG, 27:23 EASED_LOG, each 0 for what the
 // design was built with.
 //
+// With WIDE = 1 (with CHANGES = 1 and MEMORY = 1; the release's builds) the packer has four slots and
+// its blocks leave it 128 bits a clock on the core's clock, straight into the core's stage before the
+// memory (gateware/packer/rtl/wide_packer.v; README.md, "The wide path"; issue #525): no FIFO of 32
+// bits, which passes 400 MB/s, is on the way. The blocks are the same bit for bit. WIDE
+// and what is for it are there only where the macro WIDE_PATH is defined (../wide_path.tcl), so that
+// the builds without it keep their bitstreams.
+//
 // The builds with the modes also say in status words after the report which settings are in force
 // (rtl/fast_settings.v): the start's nonce, and how many frames were refused. TAKES says which
 // of the frames for a trigger table, the outputs and the light a build takes; the others are
@@ -108,6 +115,9 @@ module fast_design #(
     parameter FLUSH_BITS = 17,  // with PACKED = 1: a block goes out 2^FLUSH_BITS word clocks (1 ms) after it began
     parameter RELEASE = 0,      // 1: the report offers the first release's rates (above)
     parameter CHANGES = 0,      // 1: blocks of changes (above)
+`ifdef WIDE_PATH
+    parameter WIDE = 0,         // 1: the blocks 128 bits a clock to the memory (above)
+`endif
     parameter PLAIN_FROM = 1920,            // with CHANGES = 1: under 1,920, changes when needed (above);
                                             // a multiple of 128
     parameter PRESSED_LOG = 21,             // 2^21 words of 16 bytes: 32 MiB
@@ -326,6 +336,10 @@ module fast_design #(
     wire        ending;
     wire        blk_valid, blk_end, blk_ready, blk_lost;
     wire [31:0] blk_word;
+`ifdef WIDE_PATH
+    wire        row_valid, row_ready;   // with WIDE = 1: the blocks' rows
+    wire [127:0] row_data;
+`endif
     always @(posedge clk)
         width_code <= mode_asked == 3'd0 ? 2'd0 : mode_asked == 3'd1 ? 2'd1
                     : mode_asked == 3'd2 ? 2'd2 : 2'd3;
@@ -362,6 +376,28 @@ module fast_design #(
                 .clk(clk), .rst(restart), .in_valid(fifo_valid), .in_data(block_data),
                 .in_take(fifo_take), .lost(blk_lost),
                 .out_valid(blk_valid), .out_word(blk_word), .out_end(blk_end), .out_ready(blk_ready));
+`ifdef WIDE_PATH
+        end else if (PACKED != 0 && WIDE != 0) begin : packing_wide
+            wire [1:0]  fold = mode_word == 3'd4 ? 2'd1 : mode_word == 3'd5 ? 2'd2 : 2'd0;
+            wide_packer #(.FLUSH_BITS(FLUSH_BITS)) packer (
+                .clk(clk_word), .active(gate_active), .width(word_width), .fold(fold),
+                .in_valid(gate_valid), .in_word(gate_word), .in_cut(gate_cut), .in_easy(easy_met[1]),
+                .easy_from(easy_from), .done(words_done), .lost(),
+                .clk_out(clk), .restart(restart), .out_valid(row_valid), .out_data(row_data),
+                .out_ready(row_ready), .out_idle(fifo_empty));
+            assign fifo_valid = 1'b0;
+            assign fifo_data = 33'd0;
+            assign {blk_valid, blk_end, blk_word} = 34'd0;
+            // as block_pass.v: a block's first row says that samples were dropped before it
+            reg  [5:0]  row_at = 6'd0;
+            reg         row_lost = 1'b0;
+            assign blk_lost = row_lost;
+            always @(posedge clk) begin
+                row_lost <= row_valid && row_ready && row_at == 6'd0 && row_data[4];
+                if (restart) row_at <= 6'd0;
+                else if (row_valid && row_ready) row_at <= row_at + 6'd1;
+            end
+`endif
         end else if (PACKED != 0) begin : packing_changes
             // as above, with the other packer; beside the width it is told how the samples fold
             wire        packed_valid;
@@ -399,6 +435,12 @@ module fast_design #(
                 .out_valid(blk_valid), .out_word(blk_word), .out_end(blk_end), .out_ready(blk_ready));
         end
     endgenerate
+`ifdef WIDE_PATH
+    generate if (PACKED == 0 || CHANGES == 0 || WIDE == 0) begin : no_rows
+        assign row_valid = 1'b0;
+        assign row_data = 128'd0;
+    end endgenerate
+`endif
 
     wire        core_wr_valid, core_rd_ready;
     wire [31:0] probe;
@@ -476,6 +518,9 @@ module fast_design #(
         .BYPASS(1),
         .PROBE(MEMORY != 0 ? 2 : 0),
         .WORDS(1),
+`ifdef WIDE_PATH
+        .WIDE(WIDE),
+`endif
         .REPORT(MODES),
         .FRAMES(MODES)
     ) core (
@@ -516,6 +561,11 @@ module fast_design #(
         .blk_ready(blk_ready),
         .blk_idle(words_idle),
         .blk_lost(blk_lost),
+`ifdef WIDE_PATH
+        .row_valid(row_valid),
+        .row_data(row_data),
+        .row_ready(row_ready),
+`endif
         .top_probe(probe),
         .report_uncalibrated(report_uncalibrated),
         .report_calibrated(report_calibrated),

@@ -214,12 +214,14 @@ best seed (word clock +1.413 and +1.239 ns), so at the lowest seed the word cloc
 
 `wide_packer` (`rtl/wide_packer.v`, 2027-01-02, #525 slice 1) is `changes_packer` with four slots in
 place of two and a sender that puts out a block 128 bits at a time on a clock of its own, the memory's
-100 MHz. **It is a part: no design has it yet.** It is there because the path from the packer into the
-memory passes 400 MB/s today, and a signal that does not pack needs 512 at the doubled rates (#513).
+100 MHz. **The fast design's builds for both models have it** since slice 2
+([gateware/fast](../fast/README.md#the-wide-path)); it has run on no device. It is there because the
+other path from the packer into the memory passes 400 MB/s, and a signal that does not pack needs 512
+at the doubled rates (#513).
 
 - **The blocks are the same.** `changes_blocks` decides and writes them; it is `changes_packer` without
   its RAMs and its sender, and nothing but the number of slots is changed. The two stand side by side
-  so that the designs of today build from unchanged sources. Built from shared parts, the release's
+  so that the designs without the wide path build from unchanged sources. Built from shared parts, the release's
   design was placed differently: another bitstream (483 beside 482), and a block RAM more. A change to
   one of the two is a change to both, and the same check runs both.
 - **The slots cross the clocks.** The packer fills one while the sender reads another. Each has a toggle
@@ -245,18 +247,18 @@ memory passes 400 MB/s today, and a signal that does not pack needs 512 at the d
   block begins, a queue that runs over, a restart that leaves something behind.
 - `bash gateware/packer/sim/check_rate.sh`: noise in every clock for 5 ms, through the memory's
   controller on a model of 2 MB, read again at 310 MB/s. **None of 625,000 words is lost
-  at 4, 8, 16 or 32 channels**, with 511.8 MB/s into the memory. The path of today, as the check's
+  at 4, 8, 16 or 32 channels**, with 511.8 MB/s into the memory. The path of 32 bits, as the check's
   counterpart, passes 398.3 MB/s and loses 20.4 %. The model has to hold what is not read, 1 MB here.
   With one of 32 KB, as an earlier simulation had, the memory is full at once and the reader sets the
   pace.
 
 **Built** for its size and speed between four pins (`fit/build_wide.tcl`, build 485, Pango Design Suite
 2024.2-SP2, one seed): 1,953 LUTs as mapped, 2,460 registers and 5.5 block RAMs, with +1.88 ns at
-125 MHz and +1.90 ns at 100 MHz. Today's packer, FIFO and gathering take 1,538, 1,815 and 8 the same way
+125 MHz and +1.90 ns at 100 MHz. The packer, FIFO and gathering of the other path take 1,538, 1,815 and 8 the same way
 (473), so the path costs **415 LUTs more** and 2.5 block RAMs less. #525 expected about 430 in the
-whole design.
+whole design; what it came to there is in [gateware/fast](../fast/README.md#building-it).
 
-Not done: the way past the memory and the fast design's use of it (#525, slice 2), and a device.
+Not done: a device (#525, slice 3).
 
 ## Files
 

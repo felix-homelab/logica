@@ -2,7 +2,7 @@
 //
 // changes_packer with four slots and a sender of 128 bits a clock on a clock of its own, the
 // memory's (README.md, "128 bits a clock"; #525). The same words in on `clk`, the same blocks out on
-// `clk_out`, bit for bit: changes_blocks.v makes them for both. No design has it yet.
+// `clk_out`, bit for bit: changes_blocks.v makes them for both. gateware/fast has it with WIDE = 1.
 //
 // The slots are where the two clocks meet: the packer fills one, the sender reads another. Each slot
 // has a flag in each clock, a toggle, that says it was filled (`made`) or sent (`sent`), and each side

@@ -83,7 +83,8 @@
 // block 1 must begin with it and carry flag bit 5, and no block may say a drop. Besides: a table
 // that comes while a capture runs is refused; the status says fired, and the levels; a stop
 // while it waits gives the empty last block alone, and the status says how far it got; and, with a
-// signal that does not pack, a trigger right after a capture that left the memory full. The blocks
+// signal that does not pack, a trigger right after a capture that left the memory full, and one after a
+// start that broke off a capture which ran with the memory empty. The blocks
 // of each capture of the pattern go to a file of their own, named by the sample it fired on.
 //
 // CHANGES = 1 (with RELEASE = 1): the build whose packer makes blocks of changes in place of blocks of
@@ -106,6 +107,22 @@
 // a random moment, two after a pause of the link that fills the memory and drops samples. Every sample is checked as always, and the turns
 // must have come where they could do harm: at the second block, at the last one, within a block, and
 // between the stop and the last block, each both ways.
+//
+// WIDE = 1 (with CHANGES = 1): the blocks go to the memory 128 bits a clock (gateware/packer/rtl/
+// wide_packer.v). Nothing may then be dropped in part 1 at the doubled rates either, 512 MB/s of blocks
+// that do not pack; for that no block may go past the memory while another waits behind it, as long as samples come. The memory
+// gives 320 MB/s to the link's buffers, so it needs room for the rest: MEMORY_BITS = 13.
+//
+// FULL = 1 (with NOISE = 1, a mode of 512 MB/s and a memory of 2^MEMORY_BITS words, 2 MB at 17, instead of
+// parts 2 and 3): the link takes READ MB/s. Every sample must be whole until the memory is full, so for
+// what it holds over the 512 - READ that stay in it; then drops must be said, and after the stop every
+// block comes, the last one too. The path of 32 bits must fail this.
+//
+// HELD_UP = 1 (with MEMORY = 1): the memory's reads are held up again and again for up to 511 clocks. Only
+// then does a block find a buffer free while others wait in the memory, which it must not overtake.
+//
+// UNCALIBRATED = 1 (with NOISE = 1): the design is told that the memory never calibrated. Every block then
+// goes past it, whatever waits behind, and with too few credits samples are dropped and said.
 //
 // It ends with "PASS" or stops at the first thing that is wrong.
 
@@ -133,6 +150,14 @@ module fast_tb;
     localparam PRESSED_FROM = 1 << PRESSED_LOG, EASED_BELOW = 1 << EASED_LOG;
     parameter SET_LEVELS = 0;
     parameter SWITCH = 0;
+    parameter WIDE = 0;
+    parameter MEMORY_BITS = 11;     // the memory holds 2^MEMORY_BITS words of 16 bytes
+    localparam MEMORY_BLOCKS = 1 << MEMORY_BITS - 6;
+    parameter FULL = 0;
+    parameter READ = 300;           // MB/s the link takes, with FULL = 1
+    parameter HELD_UP = 0;
+    parameter UNCALIBRATED = 0;
+    localparam HELD = MEMORY != 0 && UNCALIBRATED == 0;     // the memory takes blocks up
     localparam [31:0] START_TOP = 32'd384 | (SET_LEVELS == 0 ? 32'd0
                                 : PLAIN_FROM / 128 << 14 | PRESSED_LOG << 18 | EASED_LOG << 23);
     localparam STALL = NEEDED && PATTERN != 0 ? 48 : 24;    // blocks' time, with RECOVER = 1
@@ -205,18 +230,30 @@ module fast_tb;
     wire         mem_clk, mem_ready, mem_calibrated;
     wire         mem_wr_valid, mem_wr_ready, mem_rd_valid, mem_rd_ready, mem_empty;
     wire [127:0] mem_wr_data, mem_rd_data;
+    wire         given_valid, given_ready;  // the memory's reads, as the memory has them
+    reg          held_up = 1'b0;
+    integer      held_for = 0;
+    always @(negedge mem_clk) if (HELD_UP != 0) begin
+        if (held_for == 0) begin
+            held_up = !held_up;
+            held_for = $random & 511;
+        end else held_for = held_for - 1;
+    end
+    assign mem_rd_valid = given_valid && !held_up;
+    assign given_ready = mem_rd_ready && !held_up;
+    reg          memory_gone = 1'b0;     // with UNCALIBRATED = 1, once the first reports have come
     generate
         if (MEMORY != 0) begin : with_memory
-            memory_buffer memory (
+            memory_buffer #(.WORD_BITS(MEMORY_BITS)) memory (
                 .clk_50m(clk), .clk(mem_clk), .ready(mem_ready), .calibrated(mem_calibrated),
                 .wr_valid(mem_wr_valid), .wr_data(mem_wr_data), .wr_ready(mem_wr_ready),
-                .rd_valid(mem_rd_valid), .rd_data(mem_rd_data), .rd_ready(mem_rd_ready),
+                .rd_valid(given_valid), .rd_data(mem_rd_data), .rd_ready(given_ready),
                 .empty(mem_empty),
                 .ddr_ck_p(), .ddr_ck_n(), .ddr_cke(), .ddr_reset_n(), .ddr_cs_n(), .ddr_ras_n(),
                 .ddr_cas_n(), .ddr_we_n(), .ddr_odt(), .ddr_ba(), .ddr_a(), .ddr_dm(),
                 .ddr_dqs_p(), .ddr_dqs_n(), .ddr_dq());
         end else begin : without_memory
-            assign {mem_clk, mem_ready, mem_calibrated, mem_wr_ready, mem_rd_valid, mem_empty} = 6'd0;
+            assign {mem_clk, mem_ready, mem_calibrated, mem_wr_ready, given_valid, mem_empty} = 6'd0;
             assign mem_rd_data = 128'd0;
         end
     endgenerate
@@ -233,6 +270,9 @@ module fast_tb;
         .FLUSH_BITS(12),
         .RELEASE(RELEASE),
         .CHANGES(CHANGES),
+`ifdef WIDE_PATH
+        .WIDE(WIDE),
+`endif
         .PLAIN_FROM(SET_LEVELS != 0 ? 1024 : PLAIN_FROM),
         .PRESSED_LOG(SET_LEVELS != 0 ? 21 : PRESSED_LOG),
         .EASED_LOG(SET_LEVELS != 0 ? 18 : EASED_LOG),
@@ -257,8 +297,8 @@ module fast_tb;
         .mem_rd_valid(mem_rd_valid),
         .mem_rd_data(mem_rd_data),
         .mem_rd_ready(mem_rd_ready),
-        .mem_empty(mem_empty),
-        .mem_ok(mem_calibrated)
+        .mem_empty(mem_empty && !memory_gone),
+        .mem_ok(mem_calibrated && !memory_gone)
     );
 
     wire link_clock = to_mcu[0];
@@ -789,7 +829,7 @@ module fast_tb;
             if (reports < 2) for (word = 1; word < count - 1; word = word + 1)
                 $fdisplay(reports == 0 ? report_first : report_second, "%08x", words[word]);
             report_words = count - 2;
-            if (RELEASE != 0) check_release_report(reports != 0);
+            if (RELEASE != 0) check_release_report(reports != 0 && !memory_gone);
             check_status;
             reports = reports + 1;
             expect_report = 1'b0;
@@ -1057,20 +1097,49 @@ module fast_tb;
     localparam  FIFO_AW = 11;
     generate
         if (CHANGES != 0) begin : changes_fifo
-            assign fifo_lost = dut.packing_changes.packer.lost;
-            assign fifo_overrun = dut.packing_changes.fifo.overrun;
-            assign fifo_fill_now = (dut.packing_changes.fifo.w_bin - dut.packing_changes.fifo.r_bin) & ((1 << (FIFO_AW + 1)) - 1);
-            changes_spy spy (
-                .clk(dut.clk_word), .active(dut.gate_active), .in_valid(dut.gate_valid), .in_word(dut.gate_word),
-                .in_cut(dut.gate_cut), .in_easy(dut.easy_met[1]), .lost(dut.packing_changes.packer.lost),
-                .out_valid(dut.packing_changes.packed_valid), .out_word(dut.packing_changes.packed_word));
+            wire new_block, block_easy;             // the packer begins a block, and is told so for it
+            if (WIDE != 0) begin : rows
+                // its slots take the place of the FIFO
+                wire [3:0] full = dut.packing_wide.packer.filling.slot_full;
+                assign fifo_lost = dut.packing_wide.packer.lost;
+                assign fifo_overrun = 1'b0;
+                assign fifo_fill_now = 256 * (full[0] + full[1] + full[2] + full[3]);
+                assign new_block = dut.packing_wide.packer.filling.new_block;
+                assign block_easy = dut.packing_wide.packer.filling.s3_easy;
+                changes_spy #(.WORDS(4)) spy (
+                    .clk(dut.clk_word), .active(dut.gate_active), .in_valid(dut.gate_valid), .in_word(dut.gate_word),
+                    .in_cut(dut.gate_cut), .in_easy(dut.easy_met[1]), .lost(fifo_lost),
+                    .out_clk(dut.clk), .restart(dut.restart),
+                    .out_valid(dut.row_valid && dut.row_ready), .out_words(dut.row_data));
+                // going past the memory takes longer than a block takes to come at the doubled rates. After
+                // a stop none come: there the capture's last, empty block may wait behind the one before.
+                reg went_past = 1'b0, behind = 1'b0;    // `straight`, and a block behind, a clock ago
+                always @(posedge dut.clk) begin
+                    went_past <= dut.core.straight;
+                    behind <= dut.core.staged > 8'd64
+                        || dut.packing_wide.packer.sender.made_seen != dut.packing_wide.packer.sender.sent;
+                    if (dut.core.straight && !went_past && dut.mem_ok && behind && dut.core.running)
+                        fail("a block goes past the memory although another waits behind it");
+                end
+            end else begin : words
+                assign fifo_lost = dut.packing_changes.packer.lost;
+                assign fifo_overrun = dut.packing_changes.fifo.overrun;
+                assign fifo_fill_now = (dut.packing_changes.fifo.w_bin - dut.packing_changes.fifo.r_bin) & ((1 << (FIFO_AW + 1)) - 1);
+                assign new_block = dut.packing_changes.packer.new_block;
+                assign block_easy = dut.packing_changes.packer.s3_easy;
+                changes_spy spy (
+                    .clk(dut.clk_word), .active(dut.gate_active), .in_valid(dut.gate_valid), .in_word(dut.gate_word),
+                    .in_cut(dut.gate_cut), .in_easy(dut.easy_met[1]), .lost(fifo_lost),
+                    .out_clk(dut.clk_word), .restart(1'b0),
+                    .out_valid(dut.packing_changes.packed_valid), .out_words(dut.packing_changes.packed_word));
+            end
             // with SWITCH = 1: where the link's word turned, [1] to keeping up and [0] to behind
             integer begun = 0, within = 0;
             reg     easy_was = 1'b0, told_was = 1'b0, last_turned = 1'b0, active_was = 1'b0;
             always @(posedge dut.clk_word) if (SWITCH != 0) begin
-                if (dut.gate_active && dut.packing_changes.packer.new_block) begin
-                    last_turned = begun > 0 && dut.packing_changes.packer.s3_easy != easy_was;
-                    easy_was = dut.packing_changes.packer.s3_easy;
+                if (dut.gate_active && new_block) begin
+                    last_turned = begun > 0 && block_easy != easy_was;
+                    easy_was = block_easy;
                     if (last_turned) at_a_block[easy_was] = at_a_block[easy_was] + 1;
                     if (last_turned && begun == 1) at_the_second[easy_was] = at_the_second[easy_was] + 1;
                     begun = begun + 1;
@@ -1108,7 +1177,7 @@ module fast_tb;
     always @(posedge mem_clk) if (NEEDED) begin
         if (unforced_for < 4) unforced_for = unforced_for + 1;
         else if (dut.pressed !== due) fail("the design does not say rightly whether the link keeps up");
-        if (!mem_calibrated || mem_held >= pressed_from) due = 1'b1;
+        if (!mem_calibrated || memory_gone || mem_held >= pressed_from) due = 1'b1;
         else if (mem_held < eased_below) due = 1'b0;
         mem_held = mem_holds;
         mem_holds = mem_holds + (mem_wr_valid && mem_wr_ready) - (mem_rd_valid && mem_rd_ready);
@@ -1214,7 +1283,7 @@ module fast_tb;
             payload[0] = 32'd0;
             mcu_send(26'd2, 1);
             repeat (100) @(negedge clk);
-            if (dut.held < 30 * 64) fail("the older capture did not fill the memory");
+            if (dut.held < (MEMORY_BLOCKS - 2) * 64) fail("the older capture did not fill the memory");
         end
     endtask
     reg [8*220-1:0] capture_path;
@@ -1302,6 +1371,37 @@ module fast_tb;
             #1;
         end
     endtask
+    // ---- FULL = 1: from part 1 on a link of READ MB/s ----
+    real    full_from, whole_for, whole_due;
+    integer held_then, blocks_then;
+    task full_memory;
+        begin
+            full_from = $realtime;
+            held_then = dut.held;
+            while (fifo_lost == 0) begin
+                credit = ~credit;
+                for (round = 0; round < 51200 / READ && fifo_lost == 0; round = round + 1) @(negedge clk);
+                if ($realtime - full_from > 40.0e6) fail("noise that the link cannot take dropped nothing");
+            end
+            whole_for = $realtime - full_from;
+            // (a run of writes or reads of the controller is 32 words)
+            if (dut.held < 64 * (MEMORY_BLOCKS - 1)) fail("samples were dropped although the memory had room");
+            if (samples_said_dropped != 0) fail("a block says samples were dropped before any were");
+            // what it holds, in bytes, over 1,024 a block's time less what the link takes (MB/s: 1,000 bytes a us)
+            whole_due = 16.0 * ((1 << MEMORY_BITS) - held_then) / (1024.0 / BLOCK_NS - READ / 1000.0);
+            $display("part 2: whole for %0.2f ms with %0d MB/s taken, %0.2f calculated; then the memory of %0.2f MB was full",
+                     whole_for / 1.0e6, READ, whole_due / 1.0e6, 16.0e-6 * (1 << MEMORY_BITS));
+            if (whole_for < 0.97 * whole_due) fail("the noise was not whole for as long as the memory lasts");
+            // 200 blocks' time more, in which the memory stays full
+            blocks_then = frames;
+            for (round = 0; round < 200; round = round + 1) begin
+                credit = ~credit;
+                repeat (51200 / READ) @(negedge clk);
+            end
+            if (frames < blocks_then + 190) fail("the blocks did not go on while the memory was full");
+            if (dut.held < 64 * (MEMORY_BLOCKS - 2)) fail("the memory did not stay full");
+        end
+    endtask
     integer place, fires_on;
     task triggered;
         begin
@@ -1322,12 +1422,28 @@ module fast_tb;
                         payload[0] = 32'd0;
                         mcu_send(26'd2, 1);
                         if (!dut.core.restarting_here) fail("the start was done before the stop came");
-                        wait (!dut.core.restarting_here);
+                        for (round = 0; round < 20000 && dut.core.restarting_here; round = round + 1) @(negedge clk);
+                        if (dut.core.restarting_here) fail("the start does not end");
                         repeat (200) @(negedge clk);
                         if (dut.core.running) fail("a stop while the start emptied the memory was lost");
                         start_waiting(1'b0);
                         fill_memory;
                     end else if (dut.core.running) fail("a capture ran without a credit");
+                    if (place == 1) begin
+                        // a start while one runs and the memory is empty: nothing of it comes any more
+                        if (PATTERN != 0) begin
+                            $fclose(out);       // the capture before has its file to itself
+                            out = $fopen(path, "w");
+                        end
+                        for (round = 0; round < 3; round = round + 1) begin
+                            credit = ~credit;
+                            repeat (25) @(negedge clk);
+                        end
+                        wait_frames(3, WAIT);
+                        if (!dut.core.running) fail("the older capture does not run");
+                        start_waiting(1'b0);
+                        if (dut.core.running) fail("the older capture runs on after a start");
+                    end
                 end
                 send_table(PERIOD > 0 && TIMES == 1 ? fires_on / PERIOD : fires_on, 1'b0, 1'b1);
                 pattern_from = fires_on - 250 * IN_WORD;
@@ -1434,6 +1550,7 @@ module fast_tb;
             end
             if (!mem_calibrated) fail("the memory did not start");
         end
+        #3 memory_gone = UNCALIBRATED != 0;     // between the clocks' edges
         if (dut.core.lanes_given) fail("a lane map before a start");
         if (TRIGGER != 0) triggered;
         if (SWITCH != 0) switching;
@@ -1476,20 +1593,24 @@ module fast_tb;
             if (MODES != 0 && round > 20 && round % 13 == 0) change_outputs;
         end
         wait_frames(FIRST, WAIT);
-        if (!OVER && fifo_lost != 0) fail("the FIFO dropped words although frames were owed");
-        if (!OVER && samples_said_dropped != 0) fail("a block says samples were dropped although frames were owed");
+        if ((!OVER || WIDE != 0 && HELD) && fifo_lost != 0) fail("the FIFO dropped words although frames were owed");
+        if ((!OVER || WIDE != 0 && HELD) && samples_said_dropped != 0) fail("a block says samples were dropped although frames were owed");
         if (PACKED == 0 && FLOOD && fifo_lost == 0) fail("a mode of 500 MB/s dropped nothing");
         if (PACKED == 0 && OVER && took < (FIRST - 1) * BLOCK_NS * 1.1) fail("a mode over the core's way came at its rate");
+        // at the stock's top rates a block takes the link less time than it takes to come
+        if (MEMORY != 0 && BUSY && !OVER && memory_blocks != 0) fail("a block went into the memory although the link kept up");
         fast_fill = most_fill;
         // the samples the FIRST - 1 blocks hold, by their indexes, came in the time the samples take:
         // 250 K a block that is plain and full, any number for one of runs or sent for its age
         want = 1.0 * took_samples * TIMES * NS;
         $display("part 1: %0d blocks in %0.1f us, %0.3f MS/s of %0d channels; the FIFO held %0d words at most of %0d",
-                 FIRST - 1, took / 1000.0, took_samples * TIMES / took * 1000.0, CH, fast_fill, 1 << FIFO_AW);
+                 FIRST - 1, took / 1000.0, took_samples * TIMES / took * 1000.0, CH, fast_fill, WIDE != 0 ? 1024 : 1 << FIFO_AW);
         if (!OVER && (took < want * 0.99 || took > want * 1.01))
             fail("the blocks did not come at the mode's rate");
 
-        if (RECOVER != 0) begin
+        if (FULL != 0) begin
+            full_memory;
+        end else if (RECOVER != 0) begin
             // 2. nothing taken for 24 blocks' time (48 where the blocks get smaller on the way), then a credit a block's time on the link apart
             // until the memory is empty again, and 10 more
             repeat (STALL * BLOCK_NS / 20) @(negedge clk);
@@ -1509,15 +1630,15 @@ module fast_tb;
             if (straight_blocks < straight_then + 5) fail("the blocks did not go past the memory again");
             if (fifo_lost != 0 || samples_said_dropped != 0)
                 fail("a stalled link dropped samples although the memory had room");
-            $display("the link stalled for %0.1f us: the memory held %0d of 32 blocks and ran empty again",
-                     STALL * BLOCK_NS / 1000.0, dut.most_held / 64);
+            $display("the link stalled for %0.1f us: the memory held %0d of %0d blocks and ran empty again",
+                     STALL * BLOCK_NS / 1000.0, dut.most_held / 64, MEMORY_BLOCKS);
             if (NEEDED && turns != 3) fail("the link did not count as keeping up, as behind and as keeping up again");
         end else if ((PATTERN != 0 || NOISE != 0) && !SLOW && !PACKS) begin
             // 2. no credits for 60 us (the buffers fill, then the FIFO), then one every 20 us
             repeat (3000) @(negedge clk);
-            if (MEMORY == 0 && fifo_lost == 0) fail("the FIFO did not overflow without credits");
-            if (MEMORY != 0 && !OVER && fifo_lost != 0) fail("the FIFO dropped although the memory had room");
-            if (MEMORY != 0 && dut.most_held == 0 && BUSY)
+            if (!HELD && fifo_lost == 0) fail("the FIFO did not overflow without credits");
+            if (HELD && !OVER && fifo_lost != 0) fail("the FIFO dropped although the memory had room");
+            if (HELD && dut.most_held == 0 && BUSY)
                 fail("no block went into the memory without credits");
             for (round = 0; round < ROUNDS; round = round + 1) begin
                 credit = ~credit;
@@ -1541,7 +1662,7 @@ module fast_tb;
         repeat (200) @(negedge clk);
         if (dut.core.running) fail("sampling goes on after a stop");
         // credits until the last block came (with the memory, what it still holds goes first)
-        for (round = 0; round < 200 && !ended; round = round + 1) begin
+        for (round = 0; round < 200 + 3 * MEMORY_BLOCKS * FULL && !ended; round = round + 1) begin
             credit = ~credit;
             repeat (100) @(negedge clk);
         end
@@ -1553,11 +1674,11 @@ module fast_tb;
                      straight_blocks, memory_blocks, dut.most_held, dut.most_held / 64);
             // (packed, a signal that packs, the inputs' walking one or the stream pattern in part,
             // makes few enough blocks that none need wait)
-            if (!SLOW && BUSY && (straight_blocks == 0 || memory_blocks == 0))
+            if (!SLOW && BUSY && (straight_blocks == 0 || (memory_blocks == 0) == HELD))
                 fail("the blocks did not take both ways");
-            if (mcu_data !== {1'b1, fifo_lost != 0, 4'b1010, dut.most_held})
+            if (mcu_data !== {HELD, fifo_lost != 0, 4'b1010, dut.most_held})
                 fail("the data lines between frames do not show the memory's high-water mark");
-            if ((PATTERN != 0 || NOISE != 0) && RECOVER == 0 && !SLOW && BUSY && dut.most_held < 31 * 64) fail("the memory never held nearly all it can");
+            if ((PATTERN != 0 || NOISE != 0) && RECOVER == 0 && !SLOW && BUSY && HELD && dut.most_held < 64 * (MEMORY_BLOCKS - 1)) fail("the memory never held nearly all it can");
         end
         $fclose(out);
         if (PATTERN == 0 && phase < 0) fail("no lane was ever high");
@@ -1576,6 +1697,7 @@ module fast_tb;
     // nothing goes on for ever
     initial begin
         #(5_000_000 + 2 * FIRST * BLOCK_NS);
+        if (FULL != 0) #50_000_000;
         if (TRIGGER != 0) #(20_000_000 + 40 * IN_WORD * BLOCK_NS);
         if (SWITCH != 0) #(20_000_000 + 1500 * BLOCK_NS);
         fail("the test took too long");

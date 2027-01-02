@@ -100,6 +100,14 @@
 // the core's own divider is not used. With WORDS = 0
 // (every design before gateware/fast) none of these ports is looked at and the outputs stay
 // low.
+//
+// With WIDE = 1 (with MEMORY = 1 and WORDS = 1) the top's blocks come 128 bits a clock on the `row_`
+// ports instead, 64 rows a block, straight into the stage (gateware/packer/rtl/wide_packer.v). The way
+// past the memory takes 256 clocks for a block, and the fastest modes make one in 200. So a block may
+// not go past it right behind another: one that waited meanwhile finds the last word of the block
+// before still on its way into the buffer, which is then not free (`buffer_free`), and goes into the
+// memory, 64 clocks, as do those after it until the FIFO has been read out. What is for this is there only
+// where the macro WIDE_PATH is defined: the unused ports alone gave the other designs another bitstream.
 
 `default_nettype none
 
@@ -124,6 +132,9 @@ module stream_core #(
     parameter MEMORY = 0,       // 1: the blocks go through the memory's FIFO (above)
     parameter BYPASS = 1,       // with MEMORY: 1: past the memory while it is empty (above)
     parameter WORDS = 0,        // 1: the top makes the blocks (above); not with MEMORY
+`ifdef WIDE_PATH
+    parameter WIDE = 0,         // 1, with MEMORY and WORDS: they come 128 bits a clock (above)
+`endif
     parameter REPORT = 0,       // 1: answer a describe frame with the top's report (above)
     parameter FRAMES = 0        // 1: the MCU's frames to the top too, its status after the report (above)
 ) (
@@ -179,6 +190,12 @@ module stream_core #(
     output wire         blk_ready,
     input  wire         blk_idle,
     input  wire         blk_lost,
+`ifdef WIDE_PATH
+    // With WIDE = 1 (above), on the sampling clock.
+    input  wire         row_valid,
+    input  wire [127:0] row_data,
+    output wire         row_ready,
+`endif
     // With PROBE = 2 the word the data lines show between frames; else unused, and may be left
     // unconnected.
     input  wire [31:0]  top_probe,
@@ -389,6 +406,9 @@ module stream_core #(
     assign out_end = WORDS != 0 ? blk_end : each_out_end[width_code];
     assign out_word = WORDS != 0 ? {32'd0, blk_word} : each_out_word[width_code];
     assign blk_ready = WORDS != 0 && out_ready;
+`ifdef WIDE_PATH
+    assign row_ready = WIDE != 0 && out_ready;
+`endif
 
     genvar w;
     generate
@@ -460,6 +480,14 @@ module stream_core #(
             // are all written already, and when the next block is offered, it has been read
             // since its last word came.
             staged_word <= stage[(rst || restarting_here) ? 7'd0 : stage_next[6:0]];
+`ifdef WIDE_PATH
+            if (WIDE != 0) begin
+                if (row_valid && row_ready) begin
+                    stage[stage_in[6:0]] <= row_data;
+                    stage_in <= stage_in + 8'd1;
+                end
+            end else
+`endif
             if (WORDS != 0) begin
                 // the top's words, one in a clock at most: four to a word of the FIFO
                 if (out_valid && out_ready) begin

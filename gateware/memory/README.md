@@ -536,6 +536,10 @@ is the one condition that decides.
 - **Every block through the memory** is still there, `BYPASS = 0`: each capture then checks
   the memory. `USE_MEMORY = 0` in the tops never gives the core the memory, for the bench.
 
+Since 2027-01-02 the fast design's blocks can come four words a clock, one in 200 clocks (#525,
+[gateware/fast](../fast/README.md#the-wide-path)). A block may then not go past the memory right
+behind another, and by the second condition it does not.
+
 In the simulator (`sim/check.sh`, the stream design's testbench on `sim/stream_memory_top.v`)
 the tops count the blocks each way, and the testbench fails when a run's way was not taken:
 a sample every 3 clocks sends 75 blocks past the memory and 153 through it, a sample in every
