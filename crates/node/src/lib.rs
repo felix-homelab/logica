@@ -196,8 +196,10 @@ impl LogicaEngine {
     /// array of what was done, as sentences for the log.
     #[napi]
     pub fn clear_leftovers(&self, data_dir: String) -> AsyncTask<ClearLeftovers> {
-        let other = lock::running(std::path::Path::new(&data_dir)).is_some();
-        AsyncTask::new(ClearLeftovers { shared: self.shared.clone(), other })
+        AsyncTask::new(ClearLeftovers {
+            shared: self.shared.clone(),
+            other: another_runs(std::path::Path::new(&data_dir)),
+        })
     }
 
     /// The command API version, "major.minor".
@@ -292,17 +294,25 @@ pub struct ClearLeftovers {
     other: bool,
 }
 
+/// Whether an engine answers for the lock file in `data_dir`.
+fn another_runs(data_dir: &std::path::Path) -> bool {
+    lock::running(data_dir).is_some()
+}
+
+/// What [`LogicaEngine::clear_leftovers`] did.
+fn cleared(shared: &Shared, other: bool) -> Vec<String> {
+    if other {
+        return vec!["Working files of an earlier run stay, as another Logica engine is running.".into()];
+    }
+    shared.clear_leftovers()
+}
+
 impl Task for ClearLeftovers {
     type Output = String;
     type JsValue = String;
 
     fn compute(&mut self) -> napi::Result<String> {
-        let said = if self.other {
-            vec!["Working files of an earlier run stay, as another Logica engine is running.".to_string()]
-        } else {
-            self.shared.clear_leftovers()
-        };
-        serde_json::to_string(&said).map_err(failed)
+        serde_json::to_string(&cleared(&self.shared, self.other)).map_err(failed)
     }
 
     fn resolve(&mut self, _: Env, output: String) -> napi::Result<String> {
@@ -422,6 +432,29 @@ mod tests {
         assert!(!lock::path(&dir).exists());
         mcp.stop();
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn leftovers_stay_while_another_engine_answers_for_the_lock_file() {
+        let dir = std::env::temp_dir().join(format!("logica-node-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let work = dir.join("captures");
+        std::fs::create_dir_all(&work).unwrap();
+        // the header of a .lacap and no save
+        let file = work.join("c3.lacap");
+        std::fs::write(&file, b"LACAP\0\r\n\x01\0\0\0\0\0\0\0").unwrap();
+        let other = McpEndpoint::new();
+        other.start(&shared(), &dir).unwrap();
+        let ours =
+            Shared::new(Engine::new(EngineConfig { data_dir: Some(work), ..Default::default() }), false);
+
+        let said = cleared(&ours, another_runs(&dir)).join("\n");
+        assert!(said.contains("another Logica engine is running") && file.exists(), "{said}");
+
+        other.stop();
+        let said = cleared(&ours, another_runs(&dir)).join("\n");
+        assert!(said.contains("c3.lacap") && said.contains("was removed") && !file.exists(), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     use super::*;
