@@ -302,8 +302,8 @@ function Outputs({ device }: { device: DeviceEntry }) {
 function Held({ device }: { device: DeviceEntry }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  // what the last reload did, for the inputs that were held before it
-  const [reloaded, setReloaded] = useState<string | null>(null);
+  // what the last reload did, said while the held inputs are still the ones it left
+  const [reloaded, setReloaded] = useState<{ text: string; left: string } | null>(null);
   const held = device.heldInputs ?? [];
   if (!device.connected || (held.length === 0 && reloaded === null)) return null;
   const name = (ch: number) => channelLabel(device.capabilities, ch);
@@ -311,7 +311,7 @@ function Held({ device }: { device: DeviceEntry }) {
     setBusy(true);
     setReloaded(null);
     const r = await run('device.reload', { device: device.info.id });
-    if (r) setReloaded(afterReloadText(held, r.held, name));
+    if (r) setReloaded({ text: afterReloadText(held, r.held, name), left: r.held.join() });
     setBusy(false);
     await refresh();
   };
@@ -321,7 +321,7 @@ function Held({ device }: { device: DeviceEntry }) {
         <h3 id="dev-held">Held HIGH</h3>
       </div>
       <p className="note" role="status">
-        {busy ? 'Reloading the FPGA…' : (reloaded ?? heldText(held, name))}
+        {busy ? 'Reloading the FPGA…' : reloaded?.left === held.join() ? reloaded.text : heldText(held, name)}
       </p>
       {held.length > 0 && (
         <Button size="sm" isDisabled={busy || device.capturing} onPress={() => setConfirm(true)}>
