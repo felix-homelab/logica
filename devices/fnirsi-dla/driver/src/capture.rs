@@ -223,6 +223,9 @@ pub struct Feeder {
     /// What the stream lost on the way to the computer: blocks that did not arrive and bytes
     /// that could not be read (not what the analyser dropped itself).
     pub lost: Losses,
+    /// What is missing that the sink has not been told, as the first sample time in the stream and
+    /// the count: it has to begin first.
+    unsaid: Vec<(u64, u64)>,
     /// The capture's start is the decoder's to say (`start`), not the first run's: the runs wait
     /// until it does.
     awaits_start: bool,
@@ -318,6 +321,7 @@ impl Feeder {
             drops: 0,
             first_drop: None,
             lost: Losses::default(),
+            unsaid: Vec::new(),
             awaits_start: false,
             pending: Vec::new(),
             settled: None,
@@ -433,7 +437,9 @@ impl Feeder {
             (taken.start, self.pending.first(), self.held_since)
             && first.index > start * times
         {
-            self.lose(start * times, first.index - start * times, held, held);
+            let (at, samples) = (start * times, first.index - start * times);
+            self.lose(at, samples, held, held);
+            self.unsaid.push((at, samples));
         }
         self.settle(base, sink)
     }
@@ -457,7 +463,31 @@ impl Feeder {
         sink.begin(&self.infos, &initial, self.rate_hz)?;
         self.begun = true;
         self.last = run.value;
+        self.say_gaps(sink);
         Ok(())
+    }
+
+    /// Tells the sink what is missing before block `taken`. To be called before the block's samples
+    /// are fed, as they may go on at once, and with them that every channel is known across the gap.
+    pub fn gap_before(&mut self, taken: &Taken, sink: &mut dyn BlockSink) {
+        if let Some(gap) = gap_of(taken) {
+            self.unsaid.push((gap.at * self.times, gap.samples * self.times));
+            if self.begun {
+                self.say_gaps(sink);
+            }
+        }
+    }
+
+    /// The gaps not said yet, in order, as far as they are in the capture.
+    fn say_gaps(&mut self, sink: &mut dyn BlockSink) {
+        let mut gaps = std::mem::take(&mut self.unsaid);
+        // what is missing at the start is found last
+        gaps.sort_unstable();
+        for (at, samples) in gaps {
+            if let Some((place, samples)) = self.kept_of(at, samples).filter(|&(_, samples)| samples > 0) {
+                sink.gap(place, samples);
+            }
+        }
     }
 
     /// Whether every sample asked for came.
@@ -1364,6 +1394,7 @@ impl Intake {
                     if taken.trigger && !*fired {
                         feeder.trigger_block(taken.first);
                     }
+                    feeder.gap_before(&taken, sink);
                     failed = feeder.block(taken.first, runs, sink).err();
                     runs.clear();
                     // also of a block that completed the capture: samples dropped before it may be in it
@@ -1390,6 +1421,12 @@ impl Intake {
     }
 }
 
+/// What is missing before a block that was taken. With no sample after it, the capture ended before a
+/// drop.
+fn gap_of(taken: &Taken) -> Option<&Gap> {
+    taken.gap.as_ref().filter(|gap| gap.blocks > 0 || !(taken.last && taken.samples == 0))
+}
+
 /// What a block that was taken tells: its gap and its trigger.
 fn take(
     feeder: &mut Feeder,
@@ -1398,11 +1435,10 @@ fn take(
     sink: &mut dyn BlockSink,
 ) -> Result<(), DeviceError> {
     feeder.start(taken, sink)?;
-    if let Some(gap) = &taken.gap {
+    if let Some(gap) = gap_of(taken) {
         if gap.blocks > 0 {
             feeder.lost(gap, taken.sequence);
-        } else if !(taken.last && taken.samples == 0) {
-            // (with no sample after it, the capture ended before the drop)
+        } else {
             feeder.dropped(gap.at, gap.samples);
         }
     }

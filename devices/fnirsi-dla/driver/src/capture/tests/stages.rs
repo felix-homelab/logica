@@ -95,6 +95,9 @@ fn same(
     assert_eq!(a.0.edges, b.0.edges, "{what}: edges");
     assert_eq!(a.0.end, b.0.end, "{what}: end");
     assert_eq!(a.0.trigger, b.0.trigger, "{what}: trigger");
+    assert_eq!(a.0.gaps, b.0.gaps, "{what}: gaps");
+    let missing: u64 = a.0.gaps.iter().map(|gap| gap.1).sum();
+    assert_eq!(missing, a.1.lost.samples + a.1.dropped, "{what}: as many as the notes say");
     assert_eq!(a.1.samples(), b.1.samples(), "{what}: samples");
     assert_eq!(a.1.loss_note(), b.1.loss_note(), "{what}: loss note");
     assert_eq!(a.1.drop_note(), b.1.drop_note(), "{what}: drop note");
@@ -232,6 +235,28 @@ fn a_stream_with_a_trigger_and_a_lost_first_block_places_it_the_same() {
             same(&one, &many, &format!("{width:?} lost {lost:?}"));
         }
     }
+}
+
+/// The block behind a gap is so long that its first samples go to the sink before its last ones are
+/// fed: the gap has to be said before that ([`Recorder`] checks it).
+#[test]
+fn a_gap_is_said_before_a_long_block_behind_it_goes_on() {
+    let (mut blocks, mut encoder) = (Vec::new(), Encoder::new(Width::W16));
+    for index in 0..1_000u64 {
+        encoder.push(busy(index) * 0x1111, &mut |b| blocks.push(*b));
+    }
+    encoder.drop_samples(500, &mut |b| blocks.push(*b));
+    let before = blocks.len();
+    for index in 1_500..60_000u64 {
+        encoder.push(if index / 200 % 2 == 0 { 0 } else { 0xFFFF }, &mut |b| blocks.push(*b));
+    }
+    encoder.finish(&mut |b| blocks.push(*b));
+    assert!(blocks.len() - before <= 3, "long blocks: {}", blocks.len() - before);
+    let (bytes, lines) = (bytes_of(&blocks), lines_of(Width::W16));
+    let one = on_one_thread(Width::W16, StartRule::FromZero, &lines, 60_000, &bytes, bytes.len());
+    let many = on_threads(Width::W16, StartRule::FromZero, &lines, 60_000, &bytes, bytes.len());
+    same(&one, &many, "a long block");
+    assert_eq!(one.0.gaps, [(1_000, 500)]);
 }
 
 #[test]

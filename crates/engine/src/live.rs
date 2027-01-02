@@ -8,6 +8,7 @@
 //! milliseconds, so the device would wait for it most of the time (issue #203).
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -16,6 +17,8 @@ use logica_core::capture::{ChannelInfo, Note};
 use logica_core::store::{CaptureStore, StoreResult};
 use logica_core::{Level, Sample};
 use logica_device::{Block, BlockSink, DeviceError};
+
+use crate::group::JoinedSink;
 
 /// The most bytes of data in flight between a device and the engine: about 80 ms of the packed
 /// test pattern at 100 MS/s on 32 channels (8 bytes an edge), so that an engine that is away for
@@ -52,6 +55,13 @@ pub enum Delivery {
     Note(Note),
     /// The sample the hardware trigger fired at (time 0).
     Trigger(Sample),
+    /// Samples the device lost, before the data that reaches past them.
+    Gap {
+        at: Sample,
+        samples: u64,
+        /// The slots of the device that lost them, when several devices go into the capture.
+        slots: Option<Range<usize>>,
+    },
 }
 
 impl Delivery {
@@ -61,11 +71,15 @@ impl Delivery {
             Delivery::Packed { data, bits, .. } => data.len() + 4 * bits.len(),
             Delivery::Bits { words, .. } => 8 * words.len(),
             Delivery::Transitions { edges, .. } => 8 * edges.len(),
-            Delivery::Begin { .. } | Delivery::Advance { .. } | Delivery::Note(_) | Delivery::Trigger(_) => 0,
+            Delivery::Begin { .. }
+            | Delivery::Advance { .. }
+            | Delivery::Note(_)
+            | Delivery::Trigger(_)
+            | Delivery::Gap { .. } => 0,
         }
     }
 
-    /// Writes a data delivery into `store` (not `Begin` or `Note`).
+    /// Writes a data delivery into `store` (the others are not for it).
     pub fn apply(self, store: &mut CaptureStore) -> StoreResult<()> {
         match self {
             Delivery::Packed { start, unit_size, data, bits } => {
@@ -74,7 +88,9 @@ impl Delivery {
             Delivery::Bits { slot, start, words, count } => store.push_bits(slot, start, &words, count),
             Delivery::Transitions { slot, edges } => store.push_edges(slot, &edges),
             Delivery::Advance { end } => store.advance_to(end),
-            Delivery::Begin { .. } | Delivery::Note(_) | Delivery::Trigger(_) => Ok(()),
+            Delivery::Begin { .. } | Delivery::Note(_) | Delivery::Trigger(_) | Delivery::Gap { .. } => {
+                Ok(())
+            }
         }
     }
 }
@@ -247,6 +263,16 @@ impl BlockSink for RelaySink {
     fn trigger(&mut self, at: Sample) {
         let _ = self.send(Delivery::Trigger(at));
     }
+
+    fn gap(&mut self, at: Sample, samples: u64) {
+        let _ = self.send(Delivery::Gap { at, samples, slots: None });
+    }
+}
+
+impl JoinedSink for RelaySink {
+    fn gap_of(&mut self, slots: Range<usize>, at: Sample, samples: u64) {
+        let _ = self.send(Delivery::Gap { at, samples, slots: Some(slots) });
+    }
 }
 
 #[cfg(test)]
@@ -272,10 +298,14 @@ mod tests {
         sink.block(Block::Bits { slot: 1, start: 10, words: &[0], count: 6 }).unwrap();
         sink.block(Block::Packed { start: 10, unit_size: 1, data: &[1; 6], bits: &[0, 1] }).unwrap();
         sink.note(Note { level: NoteLevel::Info, message: "n".into() });
+        sink.gap(20, 7);
+        sink.gap_of(1..2, 30, 1);
         drop(sink);
         let all: Vec<Delivery> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         assert!(matches!(&all[0], Delivery::Begin { channels, .. } if channels.len() == 2));
-        assert_eq!(all.len(), 6, "the empty edge list is not sent");
+        assert_eq!(all.len(), 8, "the empty edge list is not sent");
+        assert!(matches!(all[6], Delivery::Gap { at: 20, samples: 7, slots: None }), "in its turn");
+        assert!(matches!(&all[7], Delivery::Gap { slots: Some(of), .. } if *of == (1..2)));
         let mut store = CaptureStore::new(
             &[Level::Low, Level::High],
             Arc::new(logica_core::io::MemFile::new()),
