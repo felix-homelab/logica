@@ -461,6 +461,9 @@ fn a_run_at_a_time(
         match item {
             Item::Run(run) => runs.push(run),
             Item::Block(taken) => {
+                if taken.trigger && !fired {
+                    feeder.trigger_block(taken.first);
+                }
                 for run in runs.drain(..) {
                     if feeder.done() {
                         break;

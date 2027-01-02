@@ -621,6 +621,9 @@ fn feeding(shared: &Shared, width: Width, feeder: &mut Feeder, fired: &mut bool,
             match event {
                 Event::Block { taken, held } => {
                     let goes = failed.is_none() && !feeder.done();
+                    if taken.trigger && !*fired {
+                        feeder.trigger_block(taken.first);
+                    }
                     let fed = match held {
                         Held::Runs(count) => {
                             let of_block;
