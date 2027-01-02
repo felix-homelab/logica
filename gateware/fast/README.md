@@ -1217,6 +1217,71 @@ copies with a fault fail, one or more for each line of the table among them. How
 the device can only be judged by eye and is not checked: whether orange can be told from yellow
 (USB 2) and from red above all, and how white and purple look.
 
+## The link's timing
+
+The link to the MCU (issue #489) is timed in every build of the memory design
+([constraints/fast_memory.fdc](constraints/fast_memory.fdc)). The CH569's datasheet gives no
+setup or hold time and no output delay for its HSPI block
+([hspi-research.md](../../firmware/hspi-research.md), section 4), and nothing was measured on the
+board, so **the figures are assumed**. They say what the FPGA is built to allow:
+
+| Figure | Assumed | Source |
+|---|---|---|
+| The link's clock | 120 MHz, 8.333 ns | the MCU's system clock (datasheet); our firmware runs at 120 MHz |
+| The MCU changes its request, valid and data | from 1.0 ns before to 2.0 ns after its clock falls, at the FPGA's pins | falls: `TCK_MOD` = 1 in `R8_HSPI_AUX` (`0x21`, our firmware); the window: assumed |
+| The MCU takes our request, valid and data | where our clock rises | `RCK_MOD` = 0 (the same register) |
+| The MCU needs them | 2.0 ns before that rise and 1.0 ns after it, skew between the board's traces included | assumed |
+
+**From the MCU** the design takes the three in registers where the link's clock falls and hands
+them to the logic where it rises (`../stream/rtl/stream_core.v`). Before, they went from the
+pins through the receiver's CRC logic into a register on the rising edge, and the assumed window
+was missed: setup -0.877 ns in a DLA-32 Plus build that met all timing without the constraints.
+The receiver now sees the MCU's lines one clock later, which the handshake does not mind.
+
+**To the MCU** the output registers change the lines where our clock falls, half a period before
+the MCU takes them. The suite analyses them as if they could change at both edges, so the
+falling one is a false path: the register puts the same bit out for both halves.
+
+Not timed: the MCU's ready and the credit line (false paths, each goes through two registers
+first), and our ready has only a longest delay, 16.666 ns, as the MCU waits for it.
+
+The release builds run [check_link.tcl](check_link.tcl) after the timing report. It fails the
+build when the suite names a port of the link without a constraint (other than the three above),
+when no path to the MCU was timed against our clock, and when any timing is missed. The report
+also lists the setup, hold and clock-to-out of every port (`report_timing
+-report_io_datasheet`). The bench designs that use `constraints/fast.fdc`, and `stream/`,
+`hear/`, `send/` and `inputs/`, have no delays on the link and no check.
+
+Slack in nanoseconds, the worst of both corners, four placements a build, on 2027-01-01:
+
+| Setup / hold | main, no delays on the link (403, 404) | delays added, logic as on main (406, 407) | this design (414, 415) |
+|---|---|---|---|
+| from the MCU, within `mcu_clk`: DLA-32 Plus | not analysed; `mcu_clk` 0.962 / 0.200 | -0.314 / 0.202 | 0.838 / 0.203 |
+| the same: DLA-16 Plus | not analysed; `mcu_clk` 1.153 / 0.204 | -0.542 / -1.753 | 1.163 / 0.208 |
+| to the MCU (`link_out_clk`), both models | not analysed | 0.765 / 2.276 | 0.765 / 2.276 |
+| `logic_clk`, DLA-32 and DLA-16 Plus | 1.156 / 0.200, 0.988 / 0.197 | 1.070 / 0.070, 1.314 / 0.021 | 0.839 / 0.202, 1.146 / 0.199 |
+| `word_clk` | 1.330 / 0.194, 1.224 / 0.185 | 1.397 / 0.190, 1.331 / 0.093 | 1.390 / 0.200, 1.170 / 0.200 |
+| `clk_50m` | 16.845 / 0.318, 16.442 / 0.318 | 16.938 / 0.318, 17.088 / 0.403 | 17.153 / 0.319, 16.645 / 0.319 |
+
+The numbers in brackets are builds on the build server. What the ports of this design accept,
+from the report's list of every port, the worst of both models: the MCU's lines may change from
+2.9 ns before to 3.3 ns after its clock falls (assumed: -1.0 to 2.0). To the MCU, the slack
+leaves it up to 2.7 ns of setup and 3.2 ns of hold (assumed: 2.0 and 1.0).
+
+For comparison, the same list for main's sources (builds 420 and 421, no constraints) gives the
+MCU's lines, in the slow corner, only from 1.2 to 2.2 ns after the fall on a DLA-32 Plus and from
+1.2 to 2.6 ns on a DLA-16 Plus (fast corner: from 0.0 to 2.7 and -0.1 to 3.1). Those releases
+do take the MCU's frames, so its lines probably change about there; this design accepts all of
+that range and more.
+
+Drive and slew of the lines stay at 4 mA and slow (issue #489): choosing them needs the lines
+looked at with an oscilloscope.
+
+On 2027-01-01 the design ran on a DLA-32 Plus from the bench, in a trial with the changes of #491
+and #492: 12,294 captures started with random triggers, no settings frame refused, and 1,048,576
+blocks in each of the six modes, every sample right, nothing dropped or lost. Not tried: a DLA-16
+Plus, another analyser, other temperatures, a long run.
+
 ## Building it
 
 ```text

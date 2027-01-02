@@ -11,6 +11,14 @@
   "usage_percent": { "LUT": 70 },
   "criticals": [
     {
+      "code": "STA-3004",
+      "count": 2,
+      "texts": [
+        "Clock 'mcu_clk' converges at the same node fast/core/registered.clock_out/DO from different propagation path.",
+        "Clock 'mcu_clk' converges at the same node to_mcu_obuf[0]/opit_1_IOL/PADO from different propagation path."
+      ]
+    },
+    {
       "code": "Place-2028",
       "count": 2,
       "texts": [

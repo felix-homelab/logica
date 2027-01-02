@@ -28,6 +28,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   fast at 4 channels and 1 GS/s and the other rates where every sample is new: busy blocks are read
   on two threads and go to the capture as samples, and the capture sums up a busy channel with less
   work. (#515)
+- DLA firmware's FPGA design: the link to the microcontroller now has timing requirements that
+  every release build checks, and the design takes the microcontroller's lines at the other edge of
+  the link's clock. It ran on a DLA-32 Plus from the bench, not on a DLA-16 Plus. (#497)
 
 ### Fixed
 
