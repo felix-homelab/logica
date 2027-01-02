@@ -14,6 +14,7 @@ import {
   nativeTheme,
   net,
   powerMonitor,
+  powerSaveBlocker,
   protocol,
   screen,
   shell,
@@ -22,6 +23,7 @@ import {
   type UtilityProcess,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import { keepAwake } from './awake';
 import type { DownloadedFile } from './downloaded';
 import { DOWNLOADED, type Download } from './released';
 import { getter, Refused, RELEASES, SIGNER } from './releases';
@@ -90,6 +92,11 @@ const SAVING_SHOWN_AFTER_MS = 500;
 /** The captures the person was told are kept. */
 let promised: string[] = [];
 let main: BrowserWindow | undefined;
+/** Keeps the computer awake while the engine says a capture is under way. */
+const awake = keepAwake(powerSaveBlocker, (on) => {
+  log.write('info', 'main', on ? 'A capture is under way: the computer is kept awake.' : 'No capture is under way: the computer may sleep again.');
+  broadcast('logica:awake', on);
+});
 /** Windows whose page has loaded: they get an engine port whenever an engine is ready. */
 const loaded = new Set<BrowserWindow>();
 let mcpPort: number | null = null;
@@ -181,9 +188,11 @@ function startEngine(): void {
   engine = child;
   child.stdout?.on('data', (d: Buffer) => log.write('info', 'engine', d.toString()));
   child.stderr?.on('data', (d: Buffer) => log.write('error', 'engine', d.toString()));
-  child.on('message', (m: { type?: string; port?: number; error?: string; message?: string; writing?: boolean }) => {
+  child.on('message', (m: { type?: string; port?: number; error?: string; message?: string; writing?: boolean; capturing?: boolean }) => {
     if (m.type === 'writing') {
       writingFirmware = m.writing === true;
+    } else if (m.type === 'capturing') {
+      awake.set(m.capturing === true);
     } else if (m.type === 'ready') {
       for (const file of downloads.values()) child.postMessage({ type: 'downloaded', file });
       setEngineState({ state: 'running', restarts });
@@ -200,6 +209,8 @@ function startEngine(): void {
   child.on('exit', (code) => {
     if (engine === child) engine = undefined;
     writingFirmware = false;
+    // with the engine its captures are gone, however it ended
+    awake.set(false);
     if (quitting) return;
     mcpPort = null;
     broadcast('logica:mcp', { port: null, error: null });
@@ -265,6 +276,7 @@ function onLoaded(win: BrowserWindow, extra: () => void): void {
     loaded.add(win);
     win.webContents.send('logica:settings', settings);
     win.webContents.send('logica:mcp', { port: mcpPort, error: mcpError });
+    win.webContents.send('logica:awake', awake.on());
     win.webContents.send('logica:env', { packaged: app.isPackaged, logFile: log.file() });
     if (releases) win.webContents.send('logica:releases', releases.news());
     win.webContents.send('logica:engine', engineState);

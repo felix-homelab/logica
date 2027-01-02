@@ -356,6 +356,11 @@ pub trait BlockSink: Send {
     /// The sample the hardware trigger fired at, which becomes time 0; devices without a
     /// trigger never call it.
     fn trigger(&mut self, _at: Sample) {}
+    /// The device lost `samples` from `at` on: every level is only held across them. A driver that
+    /// can tell says each gap when it finds it, in order, after `begin` and before any block that
+    /// reaches past `at`, so that who reads the samples as they come knows which ones to trust. The
+    /// samples before `at` may still be to come. It is no replacement for the note at the end.
+    fn gap(&mut self, _at: Sample, _samples: u64) {}
 }
 
 /// A device's check of an output setting (index and ranges).
@@ -464,6 +469,23 @@ pub trait Device: Send {
     /// the device switched them off while the computer slept; [`Self::output_state`] says the
     /// result. It never switches an output on.
     fn refresh_outputs(&mut self) {}
+    /// The inputs the analyser holds HIGH whatever is on their wires (issue #449), found by a
+    /// short look that leaves the threshold, the outputs and the settings as they were. A wire
+    /// above the highest threshold reads the same. `None` when the device cannot tell. Not while
+    /// a capture runs.
+    fn held_inputs(&mut self) -> Result<Option<Vec<u32>>, DeviceError> {
+        Ok(None)
+    }
+    /// Whether [`Self::reload_fpga`] is something this device does at all.
+    fn can_reload(&self) -> bool {
+        false
+    }
+    /// Loads the FPGA's design anew, which frees held inputs whose wires are off or LOW. Every
+    /// output is off afterwards and stays off; the threshold and settings are as before. Only where
+    /// [`Self::can_reload`] says so; not while a capture runs.
+    fn reload_fpga(&mut self) -> Result<(), DeviceError> {
+        Err(DeviceError::new("Logica cannot reload this device's FPGA."))
+    }
     /// Whether the device is not there any more, as after it was unplugged, so that this handle will
     /// never work again; also when it was plugged in again since. Any other failure is no reason. There is no
     /// default: a driver that forgets it would keep a dead handle until Logica is restarted.

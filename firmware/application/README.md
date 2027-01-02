@@ -487,7 +487,8 @@ Beside commands of the host:
   left no input silent (one round; 25 with the firmware from before).
 - A command that takes the supply or the FPGA in hand ends the firmware's own restart, as what the
   host loads next would be lost. If it comes before the design has answered, in the first 2 s, the
-  inputs stay held until the next `supply reload`. Logica sends no such command.
+  inputs stay held until the next `supply reload`. Logica sends one only when asked
+  (`device.reload`, which the window offers for inputs that are held), long after those first seconds.
 - A command for the link during the restart waits until the supply is back, not until the design has
   loaded, about 1.9 s later. A capture sent in that time finds no design. Only a host that had the link in
   the first seconds and then left it for 1 s can meet this.

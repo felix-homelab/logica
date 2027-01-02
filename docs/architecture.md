@@ -36,7 +36,7 @@ reachable only from the window (ADR 0001). The engine is Rust; the window is Ele
 
 | Process | Runs | Why there |
 |---|---|---|
-| **Main** (Electron) | Windows, menus, native dialogs, file associations, auto-update, the lock file | Electron requires it; kept thin so the window never stalls behind engine work |
+| **Main** (Electron) | Windows, menus, native dialogs, file associations, auto-update, the lock file, keeping the computer awake | Electron requires it; kept thin so the window never stalls behind engine work |
 | **Engine** (Electron `utilityProcess`) | A thin Node host that loads the Rust engine as a Node-API module (`crates/node`). The engine runs its own threads: devices, file I/O, the MCP HTTP server | Off the main thread; can crash and restart without taking the window down |
 | **Renderer** | React UI, waveform drawing | Sandboxed, context isolation, no Node. Reaches the engine only through the command API from the preload |
 | **`logica`** (standalone Rust binary) | `logica mcp`: a stdio-to-HTTP MCP relay to the app, or a headless engine. `logica open`: hands a file to the app. Other subcommands: the engine in-process | Agents over stdio, CI, file conversion; needs no Node |
@@ -45,6 +45,26 @@ In the Node-API module, commands run on libuv's worker threads and resolve a Pro
 the host by long poll (`nextEvents`), so the engine's threads never call into JavaScript. The
 window and the engine process talk over a `MessagePort`, so command traffic does not pass through
 the main process.
+
+### Staying awake
+
+While a capture runs or waits for its trigger, whoever started it and however many there are, the
+app keeps the computer from going to sleep by itself (#518): a computer that sleeps takes in no
+data, and a trigger that fires then is lost. The screen may turn off. It does so on battery too,
+so a trigger that is left waiting on a laptop uses up its battery.
+
+The engine counts the captures under way (`Underway`) where that can be asked without its lock,
+which a command that waits for a capture holds. A capture is counted from the start of its device
+until it is over, however it ends: complete, stopped, closed, failed or its analyser unplugged.
+The engine process looks four times a second and tells main (a message of its own, not a
+command), and main holds Electron's `powerSaveBlocker` (`prevent-app-suspension`) while the answer
+is yes. Main releases it too when the engine process ends, for whatever reason. The window says
+"Keeping the computer awake" meanwhile.
+
+It does not stop a sleep that somebody asks for: closing a laptop's lid, choosing Sleep, shutting
+down, or a battery that runs out. On Linux it needs a desktop that takes such a request. The
+engine without a window (`logica mcp --headless`, the other `logica` subcommands) does not keep
+the computer awake.
 
 ### Quitting
 
@@ -111,7 +131,8 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
   error says it is gone. An entry is a few small JSON values and holds no capture data; measured
   in a soak, one costs about 1.8 KB, so a full history holds about 20 MB (older engines, before
   the cap, grew by that much per 550 entries without end).
-- Hardware commands (`device.configure`, `capture.start`, `output.*`) need the device's lease. The
+- Hardware commands (`device.configure`, `capture.start`, `output.*`, `device.checkInputs`,
+  `device.reload`) need the device's lease. The
   first actor to use a device holds it; others get a clear "in use by …" error. The person can take
   the lease at any time. Analysis state has no locks: last writer wins, visible and undoable.
 - A driver that panics during a capture leaves no handle to use. The engine disconnects the device
@@ -123,13 +144,24 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
   The engine asks after a failure, before `device.connect` and `device.configure` use the handle, and at
   `device.list`. It then closes the handle, frees the lease and sends `device.disconnected`, and the next
   connect opens the device anew.
+- A DLA with Logica's firmware can hold inputs HIGH whatever is on their wires (#449). A driver that
+  can tell says which (`Device::held_inputs`; for the DLA, 1 ms of every input at the highest
+  threshold, about 9 V, so a signal above that looks the same), and the device list has them
+  (`heldInputs`, event `device.inputs`). The engine asks once when connecting, and after a capture
+  only when an enabled input stayed HIGH from start to end and is held by what it knows (or it knows
+  nothing): a healthy input does not become held while the analyser keeps its supply, and a held one
+  that reads LOW or shows an edge is free without asking. `device.checkInputs` asks on request.
+  `device.reload` loads the FPGA's design anew, which frees held inputs whose wires are off or LOW,
+  switches every output off, leaves threshold and settings as they were, and asks again. Neither runs
+  during a capture. One that fails leaves the list as it was and says so. Reloading writes nothing to flash, so it is no `firmware` command.
 
 ## Repository layout
 
 ```
 crates/
   core/        logica-core: data model, chunked capture store, level of detail, the .lacap
-               container, measurements, value series and scaling of virtual analog channels.
+               container, measurements, the trigger search, value series and scaling of virtual
+               analog channels.
                No I/O of its own; builds for WebAssembly.
   protocols/   logica-protocols: bus grouping, detectors, streaming decoders, stacked decoders,
                custom protocols, virtual analog sources and ADC presets, queries, the byte
@@ -217,7 +249,7 @@ with what the store counts it holds (`CaptureStore::resident_bytes`, the cache's
   with neither is a stop by the person), `capture.limit` (the capture guard's warning
   and end, ADR 0018), `decoder.updated`
   and `analog.updated` (also on undo, redo, open and close), `view.changed`, `lease.changed`,
-  `device.disconnected`, `command.executed`, and `state.changed`, which tells a window to read the
+  `device.disconnected`, `device.inputs`, `command.executed`, and `state.changed`, which tells a window to read the
   session again after any recorded command, undo, redo or lease change.
 - Versioned: `apiVersion` ("major.minor") in the handshake; additive changes only within a major
   version.
@@ -284,12 +316,34 @@ is offset 0, and every chunk can be read on its own.
 - Reading: level at a sample; a level cursor (amortised O(1) for increasing positions); edges in a
   range; an incremental edge stream; merged **edge batches** for decoders (sample, channel slot and
   new level per edge, plus `end`: every edge before `end` has been delivered; a batch never splits
-  the edges of one sample; edges at the same sample come in slot order); and windows of absolute
-  edge positions for measurement and detection.
+  the edges of one sample; edges at the same sample come in slot order); windows of absolute
+  edge positions for measurement and detection; and **words** of 64 samples of a channel with the
+  level before them and the sample up to which nothing changes, for a search that compares many
+  samples at once and passes over the rest.
 - Writing: transition lists, per-channel bit blocks and packed samples, each continuing exactly
   where the channel's data ends. Data at sample 0 defines the initial level. Readers see every
   sample written on all channels, including the chunk still being written, so a live view is never
   a whole chunk behind.
+
+### The trigger (#508)
+
+`core::trigger` looks for a trigger in the store while the samples come in, for a capture whose
+trigger Logica looks for instead of the analyser. The engine does not use it yet.
+
+A rule is 1 to 16 steps. One meaning holds for every analyser:
+
+- A sample matches a step when all its conditions (low, high, rising, falling, change) hold on it.
+  An edge compares with the sample before, so the capture's first sample has none.
+- A step with an edge counts every sample that matches. A step of low and high only counts each
+  time it becomes true, and at once if it is true at the first sample it looks at.
+- A step is complete when it has counted to its count (1 to 255), and the next one looks from the
+  sample after. The sample that completes the last step is the trigger.
+
+A search goes through the store once, in as many looks as the samples take to come, and says from
+which sample on nothing may be dropped yet. It finds the first trigger from a given sample on; the
+next one is another search from the sample after. A stretch of lost samples holds its levels, so
+nothing fires in it, and a change during it is an edge on the first sample after it. If the store
+dropped samples before they were looked at, the search fails instead of passing over them.
 
 ### Level of detail
 
@@ -406,7 +460,7 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   ([ADR 0024](adr/0024-the-intake-owns-a-running-captures-store.md)). The bound (64 MiB of data in flight,
   not a count of messages) holds memory steady: a device faster than the intake waits.
 - **No command holds up the intake**: it never needs the engine's lock. The engine gets a view of the store at most
-  every 20 ms and the rest as messages in order (begun, notes, trigger, failed, a limit reached, ended),
+  every 20 ms and the rest as messages in order (begun, notes, trigger, gaps, failed, a limit reached, ended),
   and takes both in when it polls: before every command, and 2 ms after the last poll while a capture
   runs. The capture is in the session from its first block, in the state `capturing`, so it can be
   drawn, measured and decoded while it grows. A command sees the capture as it was when it began.
@@ -451,7 +505,7 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   are from one MacBook with an M5 (`docs/development/benchmarks.md`, "On a busy computer").
 - **The capture guard** (ADR 0018) looks at most once a second while a capture runs: at the
   memory the engine counts for capture data (`CaptureStore::resident_bytes`, the cache, decoded
-  frames and value series) and the free space on the working folder's disk. It warns once per
+  frames, value series and gaps) and the free space on the working folder's disk. It warns once per
   capture and resource (a note and a `capture.limit` event with the time left at the current
   rate), and ends the capture past the end limit as a stop does, with `limit` naming the resource
   and the reason. Defaults: warn at half the machine's memory and end at three quarters; warn
@@ -489,6 +543,15 @@ driver ── raw blocks (packed samples / per-channel bits / transitions) ─�
   ([development/drivers.md](development/drivers.md#several-devices-in-one-capture)).
 - Every block carries its sample range. A capture that lost data, or cannot tell whether it did,
   says so in its notes, which the window and every MCP summary show.
+- **A gap is known while the capture runs** (#508): a driver that can tell what its device lost says
+  each gap when it finds it (`BlockSink::gap`), before the data that reaches past it, so that whoever
+  reads the samples as they come knows which ones only hold the level before. Our analyser's driver
+  does, for samples dropped in the analyser and for blocks lost on the way; FNIRSI's firmware gives no
+  sign of a loss. The engine keeps the gaps with the capture (`gaps.rs`), of a ring capture those in
+  the part it keeps, with a count for the whole capture; they take memory that the capture guard
+  counts. In a capture of several devices they are the gaps of all of them, on the capture's clock;
+  which device lost the samples is not said. Nothing outside the engine shows them yet, and a file
+  holds only the notes.
 - Measured throughput is in [development/benchmarks.md](development/benchmarks.md). Packed-sample
   ingest is single-threaded. It takes the samples a block of 4096 at a time: one pass finds the
   channels that change in the block, and only their bits are gathered into words and stored as a

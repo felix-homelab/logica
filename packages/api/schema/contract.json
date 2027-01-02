@@ -2809,6 +2809,18 @@
             "null"
           ]
         },
+        "heldInputs": {
+          "description": "The connected analyser's inputs that it holds HIGH whatever is on their wires (or whose\nsignal is above the highest threshold, about 9 V); empty when none. Absent when the device\nis not connected or cannot tell.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "holder": {
           "anyOf": [
             {
@@ -3316,6 +3328,32 @@
           "required": [
             "event",
             "device"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Which inputs a connected analyser holds HIGH, after connecting and whenever that changed\n(`device.list` has it too).",
+          "properties": {
+            "device": {
+              "type": "string"
+            },
+            "event": {
+              "const": "device.inputs",
+              "type": "string"
+            },
+            "held": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "event",
+            "device",
+            "held"
           ],
           "type": "object"
         },
@@ -3947,6 +3985,23 @@
         "info"
       ],
       "type": "string"
+    },
+    "HeldInputs": {
+      "properties": {
+        "held": {
+          "description": "The channels held HIGH; a signal above about 9 V looks the same. Empty: none.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "held"
+      ],
+      "type": "object"
     },
     "HistoryEntry": {
       "description": "One entry of the engine-wide history (ADR 0008).",
@@ -6291,6 +6346,10 @@
             "integer",
             "null"
           ]
+        },
+        "whole": {
+          "description": "Show all that is kept of the capture; `from` and `to` override it. A running capture given\nthis view still shows all of it when it ends. The undo of a view set while capturing uses it.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -7072,6 +7131,22 @@
         "kind": "inverse"
       }
     },
+    "device.checkInputs": {
+      "input": {
+        "$ref": "#/$defs/DeviceRef"
+      },
+      "lease": true,
+      "longRunning": false,
+      "output": {
+        "$ref": "#/$defs/HeldInputs"
+      },
+      "safety": "capture",
+      "summary": "Look which inputs the analyser holds HIGH whatever is on their wires (about 0.1 s); also done on connecting and after a capture with an input HIGH throughout.",
+      "undo": {
+        "kind": "never",
+        "reason": "Hardware actions cannot be undone."
+      }
+    },
     "device.configure": {
       "input": {
         "$ref": "#/$defs/DeviceConfigureIn"
@@ -7133,6 +7208,22 @@
       "summary": "Connected and available devices with capabilities, lease holders and setup hints. New devices are looked for when no capture runs.",
       "undo": {
         "kind": "query"
+      }
+    },
+    "device.reload": {
+      "input": {
+        "$ref": "#/$defs/DeviceRef"
+      },
+      "lease": true,
+      "longRunning": false,
+      "output": {
+        "$ref": "#/$defs/HeldInputs"
+      },
+      "safety": "capture",
+      "summary": "Load the analyser's FPGA design anew (about 3 s) to free held inputs, whose wires have to be off or LOW meanwhile; switches every output off, then looks again.",
+      "undo": {
+        "kind": "never",
+        "reason": "Hardware actions cannot be undone."
       }
     },
     "file.open": {

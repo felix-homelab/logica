@@ -7,6 +7,21 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Added
+
+- Logica keeps the computer from going to sleep while a capture runs or waits for its trigger, and
+  says so at the bottom of the window. The screen may turn off. Closing a laptop's lid still puts it
+  to sleep, and the engine without a window does not do this. (#529)
+- A FNIRSI DLA with Logica's firmware says which inputs it holds HIGH whatever is on their wires,
+  in the device list and over MCP, where before such an input showed a steady HIGH without a word.
+  Logica looks when connecting, and after a capture where that could have changed. The new commands
+  `device.checkInputs` and `device.reload` (MCP: `device` with `check_inputs` and `reload`) look on
+  request and load the FPGA anew, which frees the inputs whose wires are off or LOW and switches
+  every output off. FNIRSI's firmware is not affected. (#516)
+- The window marks a held input with a sign on its channel, says why, and offers to reload the FPGA, asking first;
+  then it says which inputs are free. A capture in which a held input reads HIGH says so in a
+  warning. (#517)
+
 ### Changed
 
 - The computer takes and stores a busy signal of the DLA's packed stream about 1.5 times as
@@ -16,6 +31,11 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- Undoing an agent's view change made during a capture shows all of the capture instead of the
+  empty view it began with. `view.set` takes `whole` to ask for that view. (#527)
+- A capture started by a command, as an agent does, opens showing all of it instead of an empty
+  view, and a short capture from the Capture button no longer ends showing only its first part or
+  nothing. A view that was moved while capturing stays. (#522)
 - Quitting Logica, also by closing its window or shutting the computer down, now stops running
   captures, switches outputs off and closes the analysers before it ends, within a few seconds.
   Before, the analyser went on capturing and the capture was lost; now it is under Recent at the

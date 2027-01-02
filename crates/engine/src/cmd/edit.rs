@@ -151,6 +151,10 @@ pub struct ViewSetIn {
     pub capture: String,
     pub from: Option<Sample>,
     pub to: Option<Sample>,
+    /// Show all that is kept of the capture; `from` and `to` override it. A running capture given
+    /// this view still shows all of it when it ends. The undo of a view set while capturing uses it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
     pub cursor_a: Option<Sample>,
     pub cursor_b: Option<Sample>,
     #[serde(default)]
@@ -174,9 +178,13 @@ pub struct ViewOut {
 
 pub(crate) fn view_set(e: &mut Engine, ctx: &Ctx, i: ViewSetIn) -> Result<Done, CommandError> {
     let was_active = e.active.clone();
+    // the view a running capture began with is nobody's view: undo brings back "all of it"
+    let opened = e.opened_view(&i.capture);
     let c = e.capture_mut(&i.capture)?;
     let n = c.store.sample_count();
+    let first = c.store.first_sample();
     let old = c.view.clone();
+    let untouched = opened == Some((old.from, old.to));
     let mut v = old.clone();
     if i.clear_cursors {
         v.cursor_a = None;
@@ -184,6 +192,9 @@ pub(crate) fn view_set(e: &mut Engine, ctx: &Ctx, i: ViewSetIn) -> Result<Done, 
     }
     if i.clear_selection {
         v.selection = None;
+    }
+    if i.whole {
+        (v.from, v.to) = (first, n);
     }
     v.from = i.from.unwrap_or(v.from);
     v.to = i.to.unwrap_or(v.to);
@@ -197,6 +208,9 @@ pub(crate) fn view_set(e: &mut Engine, ctx: &Ctx, i: ViewSetIn) -> Result<Done, 
         ));
     }
     c.view = v.clone();
+    if i.whole && i.from.is_none() && i.to.is_none() {
+        e.set_opened_view(&i.capture, (v.from, v.to));
+    }
     if let Some(f) = i.front.as_ref().filter(|f| e.captures.contains_key(*f)) {
         e.active = Some(f.clone());
     } else if i.activate {
@@ -205,8 +219,9 @@ pub(crate) fn view_set(e: &mut Engine, ctx: &Ctx, i: ViewSetIn) -> Result<Done, 
     e.emit(Event::ViewChanged { capture: i.capture.clone(), actor: ctx.actor.clone() });
     let back = ViewSetIn {
         capture: i.capture.clone(),
-        from: Some(old.from),
-        to: Some(old.to),
+        from: (!untouched).then_some(old.from),
+        to: (!untouched).then_some(old.to),
+        whole: untouched,
         cursor_a: old.cursor_a,
         cursor_b: old.cursor_b,
         clear_cursors: true,

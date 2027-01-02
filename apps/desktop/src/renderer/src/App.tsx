@@ -70,6 +70,7 @@ function Main() {
   const session = useStore((s) => s.session);
   const failure = useStore((s) => s.failure);
   const engine = useStore((s) => s.engine);
+  const awake = useStore((s) => s.awake);
   const lost = useStore((s) => s.lost);
   const notices = useStore((s) => s.notices);
   const busy = useStore((s) => s.busy[0] ?? null);
@@ -321,6 +322,11 @@ function Main() {
           </span>
         )}
         <span className="grow" />
+        {awake && (
+          <span role="status" title="A capture is under way, so the computer does not go to sleep by itself. The screen may turn off.">
+            Keeping the computer awake
+          </span>
+        )}
         {/* the card at the top (Busy.tsx) announces it; here it is only repeated for the eye */}
         {busy && <span aria-hidden="true">{busy}</span>}
         {engine.state === 'restarting' && <span role="status">The engine is starting again…</span>}

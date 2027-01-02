@@ -1,12 +1,43 @@
 // Starting the app for a test, and talking MCP to it as an agent would (over HTTP, with the token
 // from the lock file).
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { _electron as electron, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 
 export const repo = resolve(__dirname, '..', '..', '..');
 export const fixture = (name: string): string => join(repo, 'fixtures', name);
+
+// built once, then started directly: `cargo run` on Windows runs the program as its own child,
+// which killing cargo leaves running (still listening), so a test could not make it go away
+let built: Promise<string> | null = null;
+function program(): Promise<string> {
+  built ??= promisify(execFile)('cargo', ['build', '-q', '-p', 'logica-vla'], { cwd: repo, timeout: 600_000 }).then(() =>
+    join(repo, 'target', 'debug', process.platform === 'win32' ? 'logica-vla.exe' : 'logica-vla'),
+  );
+  return built;
+}
+
+/** Starts the virtual analyser on a free port (built by cargo first); resolves with its address. */
+export async function analyser(extra: string[] = []): Promise<{ at: string; proc: ChildProcess }> {
+  const proc = spawn(await program(), ['--listen', '127.0.0.1:0', '--seed', '5', ...extra], { cwd: repo });
+  return new Promise((resolve, reject) => {
+    let out = '';
+    const timer = setTimeout(() => reject(new Error(`logica-vla did not start within 3 minutes: ${out}`)), 180_000);
+    proc.stdout?.on('data', (b: Buffer) => {
+      out += String(b);
+      const m = /Listening on (\S+)\./.exec(out);
+      if (m?.[1]) {
+        clearTimeout(timer);
+        resolve({ at: m[1], proc });
+      }
+    });
+    proc.stderr?.on('data', (b: Buffer) => (out += String(b)));
+    proc.on('exit', (code) => reject(new Error(`logica-vla ended (${code}): ${out}`)));
+  });
+}
 
 export interface Running {
   app: ElectronApplication;

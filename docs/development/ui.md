@@ -91,6 +91,8 @@ command exists for agents and the command line too (ADR 0001).
 
 ## Built so far
 
+- The status line at the bottom says "Keeping the computer awake" while a capture runs or waits
+  for its trigger, which is when main holds the blocker (docs/architecture.md, "Staying awake").
 - The start screen: open a file (dialog, drop, recent files), the analysers the engine found, and
   how an agent connects.
 - The firmware update dialog (ADR 0016), for an analyser that waits in Logica's bootloader: the
@@ -167,7 +169,10 @@ command exists for agents and the command line too (ADR 0001).
   memory, it shows the longest capture for the channels chosen. A stream that runs until it is
   stopped says for how long only where the device counts the samples and the count ends it
   within a day (the stock DLA protocol at 25 MS/s and up); where the device sets no count it asks
-  for the capture store's ceiling (2^53 samples), not for a day.
+  for the capture store's ceiling (2^53 samples), not for a day. An input the analyser holds HIGH
+  (#449) has a corner mark on its channel's button, whose name and tooltip say "held HIGH", with a section that says why and offers to reload the
+  FPGA: it asks first (wires off or LOW, outputs switch off), looks again and says what is free. A
+  capture whose steady HIGH is such an input has a warning note that says so.
   The window offers no sample rate below 50 MS/s (`MIN_OFFERED_RATE_HZ` in `captureplan.ts`); the
   engine, the command API, MCP and the command line keep every rate. The store cuts each device's
   rates when it reads the session, so the start screen, the panel, "About this analyser" and
@@ -286,7 +291,12 @@ command exists for agents and the command line too (ADR 0001).
   Enter or a double click for the usual size). A panel keeps a smallest size and leaves the
   waveform room in a small window; the sizes are remembered.
 - Live capture: the capture appears as a tab at once and the view follows the newest data until
-  the person looks back; "Follow", "Stay here" and "Stop capture". The setting "A new capture"
+  the person looks back; "Follow", "Stay here" and "Stop capture". When it ends, a view that
+  was still following ends on its last sample (a short capture is shown whole), and one the
+  person moved stays; a capture nobody set a view of, such as one the window never saw running,
+  shows all it kept. Undoing a view set while capturing does not bring back that
+  empty opening view: it shows all that is kept, and a capture still running then ends showing all
+  of it. The setting "A new capture"
   says what a capture started in the window does with the one in front: it opens a new tab (the
   usual), or it replaces the capture in front, closing it without a question once the new one
   has started. Only a finished capture from an analyser that was never saved to a file is

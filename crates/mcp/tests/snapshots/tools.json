@@ -398,13 +398,15 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "action \"connect\" opens a device, takes its lease and returns its capabilities; \"disconnect\" closes it.",
+    "description": "action \"connect\" opens a device, takes its lease and returns its capabilities; \"disconnect\" closes it. For a DLA with Logica's firmware: \"check_inputs\" says which inputs are held HIGH; \"reload\" loads its FPGA anew (about 3 s) to free them, which works only with their wires off or LOW, and switches every output off.",
     "inputSchema": {
       "properties": {
         "action": {
           "enum": [
             "connect",
-            "disconnect"
+            "disconnect",
+            "check_inputs",
+            "reload"
           ],
           "type": "string"
         },
@@ -539,7 +541,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Connected and available logic analysers: driver, model, whether connected or capturing, who holds the lease, channels, rates and modes.",
+    "description": "Connected and available logic analysers: driver, model, whether connected or capturing, who holds the lease, channels, rates and modes, and `heldInputs`: inputs the analyser holds HIGH whatever is on their wires (a signal there is not to be believed).",
     "inputSchema": {
       "additionalProperties": false,
       "description": "Input of commands that take nothing.",
@@ -728,6 +730,8 @@
             "device.connect",
             "device.disconnect",
             "device.configure",
+            "device.checkInputs",
+            "device.reload",
             "output.set",
             "capture.start",
             "capture.stop",

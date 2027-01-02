@@ -15,6 +15,8 @@ mod changes;
 mod fast;
 mod faults;
 mod folded;
+mod gaps;
+mod held;
 mod lanes;
 mod opened;
 mod outputs;
@@ -92,6 +94,7 @@ struct Recorder {
     edges: Vec<Vec<Sample>>,
     end: Sample,
     trigger: Option<Sample>,
+    gaps: Vec<(Sample, u64)>,
     rate: f64,
     thresholds: Vec<Option<f64>>,
 }
@@ -142,6 +145,14 @@ impl BlockSink for Recorder {
 
     fn trigger(&mut self, at: Sample) {
         self.trigger = Some(at);
+    }
+
+    fn gap(&mut self, at: Sample, samples: u64) {
+        assert!(!self.edges.is_empty(), "the capture begins first");
+        assert!(at >= self.end, "said before every channel is known past it: {at}, known to {}", self.end);
+        assert!(self.gaps.last().is_none_or(|last| last.0 + last.1 <= at), "gaps go forward");
+        assert!(samples > 0);
+        self.gaps.push((at, samples));
     }
 }
 
