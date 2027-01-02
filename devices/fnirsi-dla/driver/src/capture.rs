@@ -82,6 +82,9 @@ const SILENCE: Duration = Duration::from_secs(3);
 /// The same for the look for held inputs, during which the person waits with the engine.
 const LOOK_SILENCE: Duration = Duration::from_secs(1);
 
+/// Bench only (#449): the sign (bit 16) and duty every capture takes instead, MAX for none.
+pub static RAW_THRESHOLD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
 /// Whether the firmware described can capture with a design: on USB 3, relaying, and sending
 /// the design its start.
 pub fn can_capture(link: u8, capabilities: u8, more_capabilities: u8) -> bool {
@@ -1598,6 +1601,10 @@ impl<L: Link + Send> OurAnalyser<L> {
         }
         if self.looking {
             (setting.duty, setting.sign) = held::HIGHEST;
+        }
+        let raw = RAW_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
+        if raw != u32::MAX {
+            (setting.duty, setting.sign) = (raw as u16, raw >> 16 == 1);
         }
         Ok((setting, level))
     }

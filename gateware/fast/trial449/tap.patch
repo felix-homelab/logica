@@ -1,0 +1,77 @@
+diff -ru gateware/fast/rtl/fast_design.v /private/tmp/claude-501/s/211235564537/scratchpad/s449/tap/gateware/fast/rtl/fast_design.v
+--- gateware/fast/rtl/fast_design.v	2027-01-02 15:21:41
++++ /private/tmp/claude-501/s/211235564537/scratchpad/s449/tap/gateware/fast/rtl/fast_design.v	2027-01-02 15:33:27
+@@ -125,6 +125,7 @@
+     output wire        threshold_level,
+     output wire        threshold_sign,
+     input  wire [31:0] input_a,
++    input  wire [7:0]  input_b,
+     // With MEMORY = 1: the memory's logic clock and its FIFO (gateware/memory/rtl/
+     // memory_buffer.v), on that clock; else unused, and may be left unconnected.
+     input  wire         clk_mem,
+@@ -154,7 +155,7 @@
+     wire [255:0] times;
+     fast_inputs inputs (
+         .clk_io_r1(clk_io_r1), .clk_io_r2(clk_io_r2), .clk_word(clk_word), .io_rst(io_rst),
+-        .pins(input_a), .times(times));
++        .pins(input_a), .second(input_b), .times(times));
+ 
+     wire        run;
+     wire [95:0] lane_words;
+diff -ru gateware/fast/rtl/fast_inputs.v /private/tmp/claude-501/s/211235564537/scratchpad/s449/tap/gateware/fast/rtl/fast_inputs.v
+--- gateware/fast/rtl/fast_inputs.v	2027-01-02 15:21:41
++++ /private/tmp/claude-501/s/211235564537/scratchpad/s449/tap/gateware/fast/rtl/fast_inputs.v	2027-01-02 15:43:05
+@@ -23,13 +23,14 @@
+     input  wire         clk_word,
+     input  wire         io_rst,
+     input  wire [31:0]  pins,
++    input  wire [7:0]   second,
+     output reg  [255:0] times = 256'd0
+ );
+ 
+     wire [255:0] taken;
+     genvar i;
+     generate
+-        for (i = 0; i < 32; i = i + 1) begin : input_pin
++        for (i = 0; i < 24; i = i + 1) begin : input_pin
+             wire delayed;
+             GTP_IODELAY #(.DELAY_STEP(DELAY), .DELAY_DEPTH(7)) delay (
+                 .DO(delayed), .DELAY_OB(), .DI(pins[i]), .LOAD_N(1'b1), .MOVE(1'b0),
+@@ -41,7 +42,17 @@
+         end
+     endgenerate
+ 
+-    always @(posedge clk_word) times <= taken;
++    // #449 trial: 16 to 23 are the second pins of inputs 0 to 7, 24 to 31 their own first pins,
++    // both without the delay and the deserialiser
++    (* syn_preserve = 1 *) reg [15:0] tap1 = 16'd0;
++    (* syn_preserve = 1 *) reg [15:0] tap2 = 16'd0;
++    integer k;
++    always @(posedge clk_word) begin
++        tap1 <= {pins[31:24], second};
++        tap2 <= tap1;
++        times[127:0] <= taken[127:0];
++        for (k = 0; k < 16; k = k + 1) times[128 + 8*k +: 8] <= {8{tap2[k]}};
++    end
+ 
+ endmodule
+ 
+diff -ru gateware/fast/rtl/fast_needed_top.v /private/tmp/claude-501/s/211235564537/scratchpad/s449/tap/gateware/fast/rtl/fast_needed_top.v
+--- gateware/fast/rtl/fast_needed_top.v	2027-01-02 15:21:41
++++ /private/tmp/claude-501/s/211235564537/scratchpad/s449/tap/gateware/fast/rtl/fast_needed_top.v	2027-01-02 15:33:27
+@@ -27,6 +27,7 @@
+     output wire        threshold_level,
+     output wire        threshold_sign,
+     input  wire [31:0] input_a,
++    input  wire [7:0]  input_b,
+ 
+     output wire        ddr_ck_p,
+     output wire        ddr_ck_n,
+@@ -86,6 +87,7 @@
+         .threshold_level(threshold_level),
+         .threshold_sign(threshold_sign),
+         .input_a(input_a),
++        .input_b(input_b),
+         .clk_mem(clk),
+         .clk_mem_ready(ready),
+         .mem_wr_valid(wr_valid),
