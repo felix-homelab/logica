@@ -453,6 +453,10 @@ Logica
     │   │   │   │       bench's reference. On a device every sample and edge right at the
     │   │   │   │       release's rates, and the levels are settled (2026-12-27); 12 hours in a row
     │   │   │   │       with DLA firmware 0.1.0 (2026-12-31). Open: the app's window
+    │   │   │   ├── [~] 128 bits a clock into the memory, for the doubled rates (#525):
+    │   │   │   │       the packer with four slots and its sender as parts, bit for bit against
+    │   │   │   │       the reference and without a loss at 512 MB/s, in simulation. Open: the
+    │   │   │   │       fast design's use of it, and a device
     │   │   │   └── [x] Run on the FPGA, 32 channels wide, inside stream
     │   │   ├── [~] The link to the MCU (HSPI)
     │   │   │   ├── [x] send: frames with known contents for every credit, on a 25 MHz
