@@ -6,6 +6,43 @@ November 2026 were measured in the first code base (`logica-rust`), before the r
 ([ui.md](ui.md#performance-budgets)) are checked on a reference machine before a release; numbers
 from other machines are indications only.
 
+## One capture after another (January 2027, issue #508)
+
+What it costs the thread that stores the stream to go on in a new capture (`continue_from`,
+[architecture.md](../architecture.md#storage)), with 0.2 s from before. The store alone, in memory,
+without the driver, the search and the disk. A view is renewed every 20 ms, as the engine's is.
+Apple M5, no analyser, not an idle computer: the one-minute load fell from 12.2 to 10.5.
+
+```
+cargo bench -p logica-core --bench handover
+```
+
+Milliseconds, median / 95 %. A delivery is 262,144 samples of every channel. The speed is in
+multiples of the rate, in one store and with ten new captures a second, the fastest of three each.
+
+| Stream | Handover | First delivery into the new store | The same after a new view | Speed |
+|---|---|---|---|---|
+| 4 ch 1 GS/s, 50 MHz bus | 0.04 / 0.07 | 0.33 / 0.58 | 0.25 / 0.54 | 1.45 > 1.39 |
+| 4 ch 1 GS/s, noise | 0.04 / 0.08 | 0.21 / 0.44 | 0.19 / 0.56 | 1.97 > 1.95 |
+| 8 ch 500 MS/s, 50 MHz bus | 0.04 / 0.07 | 0.44 / 0.83 | 0.51 / 1.21 | 1.22 > 1.19 |
+| 8 ch 500 MS/s, noise | 0.04 / 0.07 | 0.43 / 0.79 | 0.39 / 1.26 | 2.07 > 2.05 |
+| 16 ch 250 MS/s, 50 MHz bus | 0.04 / 0.07 | 1.04 / 1.68 | 0.99 / 2.43 | 1.52 > 1.50 |
+| 16 ch 250 MS/s, noise | 0.07 / 0.07 | 1.39 / 1.65 | 1.13 / 2.31 | 1.85 > 1.77 |
+| 32 ch 125 MS/s, 50 MHz bus | 0.04 / 0.09 | 2.97 / 4.11 | 2.12 / 6.35 | 1.59 > 1.55 |
+| 32 ch 125 MS/s, noise | 0.05 / 0.08 | 2.14 / 3.29 | 2.26 / 6.59 | 1.88 > 1.81 |
+| 4 ch 1 GS/s, nearly quiet, 60 s before | 7.57 / 10.08 | 0.03 / 0.06 | 0.03 / 0.07 | 7.10 > 5.47 |
+
+- The handover itself was 0.13 ms at worst in the first eight rows, and 11 ms in the last. It grows
+  with the number of chunks that come along (14,300 in the last row), not with what is in them.
+- The larger part is the copy of the chunks being written, with the next delivery. A new view costs
+  the same copy, and the engine takes up to 50 a second.
+- Ten handovers a second took 3 to 30 ms of each second (calculated from the medians; 76 ms in the
+  last row). The speed fell by 1 to 4 %, and by 23 % in the last row, which has the most room. A run
+  just before, with a load of 12 to 17, gave -7 to +12 % for the first eight rows: there the computer's
+  own scatter is larger than the cost.
+- So a handover fits into the room that storing and searching leaves, but not any number of them: 32
+  busy channels would spend a third of the time on about 100 a second (calculated).
+
 ## The doubled rates (January 2027, issue #250)
 
 4 channels at 1 GS/s, 8 at 500 MS/s, 16 at 250 and 32 at 125 are 500 MB/s of plain samples on a

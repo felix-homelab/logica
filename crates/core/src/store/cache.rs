@@ -154,6 +154,11 @@ impl ChunkCache {
         Some(e.value.clone())
     }
 
+    /// The item for `key`, which stays as recently used as it was.
+    pub fn peek(&self, key: &CacheKey) -> Option<Cached> {
+        self.entries.get(key).map(|e| &e.value).or_else(|| self.leaving.get(key)).cloned()
+    }
+
     /// Adds or replaces an item. `dirty` means it is not in the backing yet. The item just inserted
     /// is never pushed out to stay within the budget, even if it alone is over it.
     pub fn insert(&mut self, key: CacheKey, value: Cached, dirty: bool) {

@@ -201,6 +201,11 @@ impl Summaries {
         self.position(k).map(|i| &self[i])
     }
 
+    /// The summaries that reach chunk `k` or come after it.
+    pub(crate) fn reaching(&self, k: u64) -> impl DoubleEndedIterator<Item = &ChunkSummary> {
+        (self.partition_point(|s| s.end() <= k)..self.len()).map(|i| &self[i])
+    }
+
     /// Chunks completed: every chunk before this one.
     pub fn chunk_count(&self) -> u64 {
         self.last().map_or(0, ChunkSummary::end)
@@ -258,6 +263,26 @@ impl Summaries {
         self.pages.drain(..self.skip / PAGE);
         self.skip %= PAGE;
         dropped
+    }
+
+    /// The chunks from `k` on (at most the completed ones) for a store with a file of its own, where
+    /// nothing of them is yet. The chunks before are one quiet run, as [`Summaries::drop_head`] leaves it.
+    pub(crate) fn continued(&self, k: u64) -> Summaries {
+        let mut next = Summaries::default();
+        if k > 0 {
+            let entry = self.of(k).map(|s| s.entry).or(self.last().map(|s| s.exit)).unwrap_or_default();
+            next.push(ChunkSummary::quiet(0, k, entry));
+        }
+        for s in self.reaching(k) {
+            let mut s = s.clone();
+            (s.payload_at, s.fine_at, s.coarse_at) = Default::default();
+            if s.first < k {
+                s.count = s.end() - k;
+                s.first = k;
+            }
+            next.push(s);
+        }
+        next
     }
 
     /// Forgets every chunk from `k` on (a channel cut back to where the others end). Returns the
