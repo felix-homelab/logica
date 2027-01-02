@@ -48,6 +48,8 @@ export interface LogicaBridge {
   setSettings(s: Settings): Promise<Settings>;
   onSettings(l: (s: Settings) => void): () => void;
   onMcp(l: (m: McpStatus) => void): () => void;
+  /** Whether the app keeps the computer awake, which it does while a capture is under way. */
+  onAwake(l: (awake: boolean) => void): () => void;
   onOpenFiles(l: (files: string[]) => void): () => void;
   onMenu(l: (id: string) => void): () => void;
   onStartedByAgent(l: () => void): () => void;

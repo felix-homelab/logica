@@ -10,7 +10,9 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 
 use logica_engine::contract::Safety;
-use logica_engine::{Actor, CommandError, Ended, Ending, Engine, ErrorCode, Event, Invocation, Kept};
+use logica_engine::{
+    Actor, CommandError, Ended, Ending, Engine, ErrorCode, Event, Invocation, Kept, Underway,
+};
 
 /// How long the pump rests between two takes of a running capture's data. A device thread
 /// waits once the engine's queue of deliveries is full, so the rest bounds the rate a capture
@@ -28,6 +30,8 @@ pub struct Shared {
     allow_outputs: bool,
     /// Reached without the engine's lock, which a command that waits for a capture holds.
     ending: Ending,
+    /// Reached without the lock, for the same reason.
+    underway: Underway,
     /// The commands under way that write a file, which can take minutes.
     writing: AtomicUsize,
     /// Tests: how long such a command takes, in milliseconds, holding the engine.
@@ -46,11 +50,13 @@ impl Shared {
             }
         });
         let ending = engine.ending();
+        let underway = engine.underway();
         let shared = Arc::new(Shared {
             engine: Mutex::new(engine),
             events,
             allow_outputs,
             ending,
+            underway,
             writing: AtomicUsize::new(0),
             slow_writes: AtomicU64::new(0),
         });
@@ -87,6 +93,12 @@ impl Shared {
     /// does the rest.
     pub fn begin_ending(&self) {
         self.ending.begin();
+    }
+
+    /// Whether a capture runs or waits for its trigger, whoever started it. Answers at once,
+    /// also while a command waits for that capture.
+    pub fn is_capturing(&self) -> bool {
+        self.underway.any()
     }
 
     /// Whether a command is writing a file now. Closing down waits for it, as ending it would
@@ -190,9 +202,18 @@ mod tests {
     struct Driver {
         on: Arc<std::sync::atomic::AtomicBool>,
         trigger_waits: bool,
+        /// Set to fail the captures, as when the analyser is unplugged.
+        lost: Arc<std::sync::atomic::AtomicBool>,
     }
 
-    struct Made(Box<dyn Device>, Capabilities, Output, Arc<std::sync::atomic::AtomicBool>, bool);
+    struct Made(
+        Box<dyn Device>,
+        Capabilities,
+        Output,
+        Arc<std::sync::atomic::AtomicBool>,
+        bool,
+        Arc<std::sync::atomic::AtomicBool>,
+    );
 
     impl Device for Made {
         fn gone(&mut self) -> bool {
@@ -218,6 +239,9 @@ mod tests {
             sink.begin(&[channel], &[Level::Low], 1e6)?;
             let mut end = 0;
             while !stop.is_stopped() {
+                if self.5.load(Ordering::SeqCst) {
+                    return Err(DeviceError::new("The analyser was unplugged."));
+                }
                 if !self.4 {
                     end += 100;
                     sink.block(Block::Advance { end })?;
@@ -248,13 +272,16 @@ mod tests {
             let mut info = logica_synthetic::SyntheticDriver.enumerate().remove(0);
             info.id = "made/a".into();
             info.driver = "made".into();
-            vec![info]
+            let mut other = info.clone();
+            other.id = "made/b".into();
+            vec![info, other]
         }
         fn open(&self, _: &str) -> Result<Box<dyn Device>, DeviceError> {
             let inner = logica_synthetic::SyntheticDriver.open("synthetic/mix")?;
             let capabilities = Capabilities { outputs: 1, ..inner.capabilities().clone() };
             let output = Output { index: 0, enabled: false, frequency_hz: 1e3, duty_percent: 50.0 };
-            Ok(Box::new(Made(inner, capabilities, output, self.on.clone(), self.trigger_waits)))
+            let (on, lost) = (self.on.clone(), self.lost.clone());
+            Ok(Box::new(Made(inner, capabilities, output, on, self.trigger_waits, lost)))
         }
     }
 
@@ -263,7 +290,7 @@ mod tests {
         let on = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut engine = Engine::new(EngineConfig::default());
         let trigger_waits = capture == Some(true);
-        engine.add_driver(Box::new(Driver { on: on.clone(), trigger_waits }));
+        engine.add_driver(Box::new(Driver { on: on.clone(), trigger_waits, lost: Default::default() }));
         let shared = Shared::new(engine, true);
         let run = |command: &str, input| shared.run(&Actor::User, command, input).unwrap();
         run("device.list", json!({}));
@@ -312,6 +339,99 @@ mod tests {
     #[test]
     fn an_output_goes_off_while_a_capture_waits_for_its_trigger_and_a_save_holds_the_engine() {
         output_goes_off_during_a_save(Some(true));
+    }
+
+    /// Two devices, connected and set to capture `samples`.
+    fn two_devices(trigger_waits: bool, samples: u64) -> (Arc<Shared>, Arc<std::sync::atomic::AtomicBool>) {
+        let lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut engine = Engine::new(EngineConfig::default());
+        engine.add_driver(Box::new(Driver { on: Default::default(), trigger_waits, lost: lost.clone() }));
+        let shared = Shared::new(engine, false);
+        shared.run(&Actor::User, "device.list", json!({})).unwrap();
+        for device in ["made/a", "made/b"] {
+            let config =
+                json!({ "channels": [0], "sampleRateHz": 1e6, "samples": samples, "mode": "stream" });
+            shared.run(&Actor::User, "device.connect", json!({ "device": device })).unwrap();
+            let input = json!({ "device": device, "config": config });
+            shared.run(&Actor::User, "device.configure", input).unwrap();
+        }
+        (shared, lost)
+    }
+
+    fn start(shared: &Shared, device: &str, wait: bool) -> Value {
+        shared.run(&Actor::User, "capture.start", json!({ "device": device, "wait": wait })).unwrap()
+    }
+
+    fn until(shared: &Shared, capturing: bool) {
+        let began = Instant::now();
+        while shared.is_capturing() != capturing {
+            assert!(began.elapsed() < Duration::from_secs(10), "capturing stayed {}", !capturing);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn capturing_lasts_until_the_last_capture_is_stopped_or_closed() {
+        let (shared, _) = two_devices(true, 1_000);
+        assert!(!shared.is_capturing());
+        // both wait for a trigger that never comes
+        start(&shared, "made/a", false);
+        let second = start(&shared, "made/b", false);
+        assert!(shared.is_capturing());
+        shared.run(&Actor::User, "capture.stop", json!({ "device": "made/a" })).unwrap();
+        assert!(shared.is_capturing(), "the other one still waits");
+        // its tab appears once it has data, which this one never has
+        shared.run(&Actor::User, "capture.stop", json!({ "device": "made/b" })).unwrap();
+        assert!(!shared.is_capturing());
+        assert!(second["id"].is_string());
+
+        let (shared, _) = two_devices(false, 1_000_000_000);
+        let id = start(&shared, "made/a", false)["id"].clone();
+        // a capture can be closed once its first data has made its tab
+        let began = Instant::now();
+        while shared.run(&Actor::User, "capture.close", json!({ "capture": id })).is_err() {
+            assert!(began.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!shared.is_capturing());
+    }
+
+    #[test]
+    fn a_capture_that_finishes_or_fails_is_no_longer_capturing() {
+        // the made-up device never finishes; the synthetic one does at its number of samples
+        let mut engine = Engine::new(EngineConfig::default());
+        engine.add_driver(Box::new(logica_synthetic::SyntheticDriver));
+        let shared = Shared::new(engine, false);
+        let device = "synthetic/mix";
+        shared.run(&Actor::User, "device.list", json!({})).unwrap();
+        shared.run(&Actor::User, "device.connect", json!({ "device": device })).unwrap();
+        let config = json!({ "channels": [0], "sampleRateHz": 100e6, "samples": 1_000, "mode": "buffer" });
+        shared.run(&Actor::User, "device.configure", json!({ "device": device, "config": config })).unwrap();
+        start(&shared, device, false);
+        until(&shared, false);
+        let s = shared.run(&Actor::User, "session.get", json!({})).unwrap();
+        assert_eq!(s["captures"][0]["state"], "complete");
+
+        let (shared, lost) = two_devices(true, 1_000);
+        start(&shared, "made/a", false);
+        assert!(shared.is_capturing());
+        lost.store(true, Ordering::SeqCst);
+        until(&shared, false);
+    }
+
+    #[test]
+    fn a_command_waiting_for_its_capture_is_capturing_until_the_app_quits() {
+        let (shared, _) = two_devices(true, 1_000);
+        let waiting = {
+            let shared = shared.clone();
+            let input = json!({ "device": "made/a" });
+            std::thread::spawn(move || shared.run(&Actor::User, "capture.start", input).is_ok())
+        };
+        // answered while that command holds the engine
+        until(&shared, true);
+        shared.shut_down(Duration::from_secs(5), &[]);
+        waiting.join().unwrap();
+        assert!(!shared.is_capturing());
     }
 
     #[test]
