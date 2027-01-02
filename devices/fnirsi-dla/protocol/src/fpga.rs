@@ -30,7 +30,7 @@ pub const DESCRIBE: u32 = 3;
 /// Set in the free bits of every frame a capture design sends, so that none of them is a
 /// command's (#492): the MCU's block keeps the free bits it sends and those it receives in the
 /// same registers, and a frame that comes in while one goes out can change them. Designs of the
-/// DLA firmware 0.1.0 do not set it.
+/// DLA firmware 0.1.0 and 0.1.1 do not set it.
 pub const FROM_DESIGN: u32 = 1 << 25;
 /// The free bits that hold a data frame's count: the count goes round after 2^25 frames.
 pub const COUNT_BITS: u32 = FROM_DESIGN - 1;
