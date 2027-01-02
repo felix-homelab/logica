@@ -223,7 +223,8 @@ impl Search {
             }
             same = same.min(word.steady);
         }
-        let counts = if conditions.iter().any(|c| c.kind.is_edge()) {
+        // edges are first
+        let counts = if conditions.first().is_some_and(|c| c.kind.is_edge()) {
             matches
         } else {
             matches & !((matches << 1) | (u64::from(self.held) << from))
