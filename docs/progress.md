@@ -563,6 +563,8 @@ Plans, as GitHub milestones, without dates:
 - **DLA firmware 0.2.0:** a new FPGA design: denser packing (#250), stuck inputs freed while
   it runs (#457, #449), and the timing between the inputs (#372). A capture whose USB connection
   resets ends cleanly (#490); resuming it with a marked gap is examined later.
+  In the firmware, done but not run on a device: both that and a capture that nobody reads end on
+  the analyser too (#504).
 - **DLA firmware 0.3.0:** a chosen time before the trigger, with repeated triggering as an option
   (#508, #509), Buffer mode (#471), a wider path to the memory and with it the doubled stream
   rates (#513), capture on USB 2 (#472), USB IDs of our own (#326), and bootloader updates from
