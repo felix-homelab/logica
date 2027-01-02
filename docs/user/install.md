@@ -38,7 +38,7 @@ xattr -dr com.apple.quarantine /Applications/Logica.app
 ```
 
 This takes the "downloaded from the internet" mark away from this app only. Later releases are
-signed so that they should not need it. If a later one is called damaged, download it again, and
+signed so that they should not need it; Logica removes none of them. If a later one is called damaged, download it again, and
 [open an issue](https://github.com/felix-homelab/logica/issues) if that does not help.
 
 ## Build from source
@@ -92,5 +92,7 @@ sees what any web request shows, such as your internet address. Switched off, no
 ## Where Logica keeps its data
 
 Working captures, the lock file that lets `logica mcp` find a running engine, and logs are in the
-data folder: the app's user-data folder named `Logica`. Set `LOGICA_DATA_DIR` to use another
+data folder: the app's user-data folder named `Logica`. A capture that was running when you quit
+Logica is kept in `captures/kept` there and listed under Recent; delete the file when you do not
+need it. Set `LOGICA_DATA_DIR` to use another
 folder.

@@ -55,7 +55,7 @@ export interface LogicaBridge {
   onEngine(l: (s: EngineState) => void): () => void;
   restartEngine(): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
-  provideUnsaved(f: () => string[]): void;
+  provideUnsaved(f: () => { titles: string[]; capturing: string[] }): void;
   onUpdate(l: (u: { version: string }) => void): () => void;
   onReleases(l: (news: FirmwareNews) => void): () => void;
   /** Asks GitHub now; says what is known afterwards. */
