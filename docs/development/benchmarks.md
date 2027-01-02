@@ -46,6 +46,15 @@ one-minute load of 4.4 to 10 (median 6.6), so an idle computer does better.
 
 Quiet and ordinary signals take the path at 5 times real time or more (one run each).
 
+4 and 8 channels again with less beside them (load 2.8 to 3.9), 3 s, three times in turn, median:
+
+| Mode, signal | Driver's stages, before > after | Whole path, before > after |
+|---|---|---|
+| 4 ch 1 GS/s, busy | 1.01 > 1.68 | 0.86 > 1.35 |
+| 4 ch 1 GS/s, worst | 0.98 > 1.65 | 0.84 > 1.29 |
+| 8 ch 500 MS/s, busy | 1.22 > 1.90 | 1.08 > 1.53 |
+| 8 ch 500 MS/s, worst | 1.47 > 2.07 | 1.18 > 1.29 |
+
 Each stage alone on one thread (`parts`, medians, doubled rates, busy and worst-case signals;
 `before > after`). Framing is above 70 times real time everywhere.
 
