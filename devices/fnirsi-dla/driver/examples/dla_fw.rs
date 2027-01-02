@@ -2378,11 +2378,11 @@ fn run() -> Result<(), String> {
             });
             let seconds = started.elapsed().as_secs_f64();
             #[allow(clippy::cast_precision_loss)]
-            let megabytes_got = bytes as f64 / (1024.0 * 1024.0);
+            let megabytes_got = bytes as f64 / 1e6;
             println!(
                 "{megabytes_got:.1} MB in {seconds:.2} s in bursts of {packets}: {:.1} MB/s ({:.0} Mbit/s).",
                 megabytes_got / seconds,
-                megabytes_got / seconds * 8.0 * 1.048_576
+                megabytes_got / seconds * 8.0
             );
             if wrong == 0 {
                 println!("Every word was as expected.");
