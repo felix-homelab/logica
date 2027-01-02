@@ -7,6 +7,7 @@ use logica_fnirsi_dla_protocol::{ours, settings};
 use super::*;
 use crate::design::{self, Light};
 use crate::hspi::tests::Design;
+use crate::stall::GIVE_UP_MS;
 
 const OUTPUT_ON: u32 = settings::OUTPUTS_FRAME;
 
@@ -379,4 +380,21 @@ fn an_off_the_design_did_not_take_still_ends_the_relay_of_a_silent_host() {
     send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
     host_reads_the_design(&mut commands, &mut chip);
     assert!(a_frozen_program_loses_its_relay(&mut commands, &mut chip));
+}
+
+#[test]
+fn a_halted_relay_stops_the_design_and_leaves_the_outputs_to_the_watch() {
+    let (mut commands, mut chip) = with_design(report(|_| {}));
+    host_switches_an_output_on(&mut commands, &mut chip);
+    send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+    // the computer has taken nothing since its last command, and the stream is given up
+    pass(&mut commands, &mut chip, GIVE_UP_MS);
+    commands.relay_halted(&mut chip);
+    assert_eq!(frames(&chip, hspi::STOP_FRAME), [vec![0]]);
+    // a program that only stalled may be there: its outputs stay for the rest of the 5 s
+    pass(&mut commands, &mut chip, HOST_SILENT_MS - GIVE_UP_MS - 10);
+    assert!(!commands.outputs_off_due());
+    assert_eq!(design_of(&mut chip).outputs_on, 1);
+    pass(&mut commands, &mut chip, 10);
+    assert!(commands.outputs_off_due());
 }

@@ -606,6 +606,8 @@ pub(crate) mod tests {
         pub put: Vec<u32>,
         pub sent: Vec<(u32, Vec<u32>)>,
         pub deaf: bool,
+        /// It does not take the next one only.
+        pub deaf_once: bool,
         /// A capture design that reports itself, in place of the send design's frames.
         pub design: Option<Design>,
         /// Credits the FPGA has left over: it answers a describe frame at once.
@@ -680,7 +682,8 @@ pub(crate) mod tests {
         pub fn send(&mut self, user: u32, words: u16) -> Sent {
             #[allow(clippy::cast_possible_truncation)]
             let before = self.sent.len() as u8 & 0x0F;
-            if self.deaf {
+            let once = core::mem::take(&mut self.deaf_once);
+            if self.deaf || once {
                 return Sent { sc_before: before, sc_after: before, ticks: 600_000, ..Sent::default() };
             }
             self.put.resize(SEND_BUFFER_WORDS, 0);

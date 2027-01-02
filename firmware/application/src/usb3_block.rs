@@ -15,7 +15,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use logica_dla_firmware::stall::{Look, NUDGE_MS, Patience, SILENT_MS, Silence};
+use logica_dla_firmware::stall::{Halted, Look, NUDGE_MS, Patience, SILENT_MS, Silence};
 
 use logica_dla_bootloader::usb::{COMMAND_ENDPOINT, REPLY_ENDPOINT};
 use logica_dla_firmware::commands::{
@@ -554,6 +554,8 @@ pub struct Port {
     stream: Option<Stream>,
     /// A command ended a relay and the design has not been told to stop yet.
     orphaned: bool,
+    /// A relay ended without the computer asking, and its design still captures.
+    halted: Halted,
     /// The last stream was ended because nobody took it, or for "all outputs off".
     given_up: bool,
     /// A relay ended because a frame from the FPGA came damaged, and that was not passed on yet.
@@ -860,6 +862,7 @@ impl Port {
             partner_left: false,
             stream: None,
             orphaned: false,
+            halted: Halted::default(),
             given_up: false,
             damaged: false,
             command: Aside::default(),
@@ -1466,7 +1469,7 @@ impl Port {
         if self.stream.is_none() {
             return;
         }
-        self.drop_stream(why);
+        self.end_unasked(why);
         self.given_up = true;
         UEP1_TX_CTRL.write((UEP1_TX_CTRL.read() & SEQUENCE) | STREAM_STALL);
         tell_host(0x7 | (1 << 6));
@@ -1475,6 +1478,20 @@ impl Port {
     /// Whether a command has ended a relay since the last call.
     pub fn take_orphaned(&mut self) -> bool {
         core::mem::take(&mut self.orphaned)
+    }
+
+    /// Ends a running stream that the computer did not ask to end: a relay's design is then
+    /// to be told to stop ([`Port::take_halted`]).
+    #[inline(never)]
+    fn end_unasked(&mut self, why: u8) {
+        self.halted.ended(self.stream.as_ref().is_some_and(|stream| stream.relay.is_some()));
+        self.drop_stream(why);
+    }
+
+    /// Whether the design of such a relay is to be told now: once the computer has set the
+    /// device up, or when the stay on USB 3 is `over`.
+    pub fn take_halted(&mut self, over: bool) -> bool {
+        self.halted.take(over || self.ep0.configuration != 0)
     }
 
     /// Whether a damaged frame has ended a relay since the last call.
@@ -1624,7 +1641,7 @@ impl Port {
         }
         if flags & (WARM_RESET | HOT_RESET) != 0 {
             self.later.clear();
-            self.drop_stream(STREAM_RESET);
+            self.end_unasked(STREAM_RESET);
             // the sequence numbers start again, and nothing is armed until the host sets it up
             self.command.disarm();
             self.reply.disarm();
@@ -1749,7 +1766,12 @@ impl Port {
         endpoint0(&mut self.ep0, taken, kept, commands, &mut self.trial, ms, &now_state);
         self.note_control(configured, before);
         if core::mem::take(&mut self.ep0.stream_reset) {
-            self.drop_stream(STREAM_RESET);
+            // a halt the computer clears is how it stops its own stream; a new setup is not
+            if self.ep0.halt_cleared == Some(STREAM_ENDPOINT) {
+                self.drop_stream(STREAM_RESET);
+            } else {
+                self.end_unasked(STREAM_RESET);
+            }
         }
         if core::mem::take(&mut self.ep0.commands_reset) {
             self.later.clear();

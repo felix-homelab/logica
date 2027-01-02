@@ -436,6 +436,26 @@ impl Commands {
         self.damaged = true;
     }
 
+    /// A relay ended without the computer asking: it took nothing of it ([`crate::stall`]), a
+    /// frame was lost, "all outputs off" is due, or the link was reset or set up again. No
+    /// read gets anything more of this capture, so the design is told to stop and its light
+    /// goes back to the MCU's. The outputs are the watch's (`watch.rs`): a program whose stream
+    /// was given up may still be there.
+    ///
+    /// A stop that is not taken is sent once more, at once: the block was just switched off and
+    /// on, which can be what lets it through, and nobody else is going to send one. A design
+    /// that takes neither does not receive.
+    pub fn relay_halted<H: Hardware>(&mut self, hardware: &mut H) {
+        if let Some(config) = self.hspi {
+            for _ in 0..2 {
+                hardware.hspi_put(0, &[0]);
+                if send_frame(hardware, config, hspi::STOP_FRAME, 1).done {
+                    break;
+                }
+            }
+        }
+    }
+
     /// A command came while a relay was on: the program that started it is gone, or has given
     /// it up. Its design may still be waiting for a trigger and would take no new trigger
     /// table, so it is told to stop. A frame the block does not get out is left at that.
@@ -1148,6 +1168,31 @@ mod tests {
         send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, 1]).unwrap();
         send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
         commands.relay_left(&mut chip);
+        assert_eq!(chip.link.sent, [(hspi::STOP_FRAME, vec![0])]);
+    }
+
+    #[test]
+    fn a_relay_the_firmware_halted_tells_the_design_to_stop() {
+        let (mut commands, mut chip) = firmware();
+        commands.relay_halted(&mut chip);
+        assert!(chip.link.sent.is_empty(), "the block is off");
+        send(&mut commands, &mut chip, &[MARK, FPGA_SUPPLY, 1]).unwrap();
+        send(&mut commands, &mut chip, &[MARK, HSPI, HSPI_START, 0x4B, 0x21]).unwrap();
+        // one that does not go resets the block, which stays on for a driver that comes back
+        chip.link.deaf = true;
+        let starts = chip.link.starts;
+        commands.relay_halted(&mut chip);
+        assert_eq!(chip.link.starts - starts, 2, "tried twice, and no more");
+        assert_eq!(chip.link.on, Some(Config { cfg: 0x4B, aux: 0x21 }));
+        chip.link.deaf = false;
+        // one that is taken at the second try arrives
+        chip.link.deaf_once = true;
+        chip.link.sent.clear();
+        commands.relay_halted(&mut chip);
+        assert_eq!(chip.link.starts - starts, 3);
+        assert_eq!(chip.link.sent.last(), Some(&(hspi::STOP_FRAME, vec![0])));
+        chip.link.sent.clear();
+        commands.relay_halted(&mut chip);
         assert_eq!(chip.link.sent, [(hspi::STOP_FRAME, vec![0])]);
     }
 

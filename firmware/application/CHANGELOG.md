@@ -11,6 +11,12 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 ### Fixed
 
+- A capture that the computer stops reading, because Logica crashed, was killed or froze, now ends
+  on the analyser too: 2 seconds after it has data that nobody takes, the light goes back from
+  purple to ready. Before, it stayed purple until the next capture. A capture with nothing to send,
+  as one waiting for its trigger, is not ended. Not tried on a device. (#504)
+- A capture that a reset of the USB link ends is now ended on the analyser too: the light goes back
+  from purple to ready instead of staying until the next capture. Not tried on a device. (#490)
 - A trigger on a busy signal no longer shows an earlier match of its condition before the trigger
   mark. A trigger right after the capture starts now has fewer than 32 samples before it. On one
   DLA-32 Plus, with the design loaded from the bench, none of 4,471 captures of a signal that never
