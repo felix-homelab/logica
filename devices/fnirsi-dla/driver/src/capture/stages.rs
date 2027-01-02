@@ -640,6 +640,9 @@ fn feeding(shared: &Shared, width: Width, feeder: &mut Feeder, fired: &mut bool,
                     if taken.trigger && !*fired {
                         feeder.trigger_block(taken.first);
                     }
+                    if goes {
+                        feeder.gap_before(&taken, sink);
+                    }
                     let fed = match held {
                         Held::Runs(count) => {
                             let of_block;
