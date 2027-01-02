@@ -589,6 +589,8 @@ fn decoding(shared: &Shared, mut sequencer: Sequencer) {
                 Item::Block(taken) => block = Some(taken),
                 Item::Skipped { bytes } => decoded.events.push(Event::Skipped { bytes }),
                 Item::Refused(error) => decoded.events.push(Event::Refused(error)),
+                // no start asks for them yet (#509)
+                Item::About(_) => {}
             });
             // the block comes after what was passed over before it
             if let Some(taken) = block {

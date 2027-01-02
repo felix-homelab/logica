@@ -1,4 +1,5 @@
 use super::*;
+use crate::design::RING_UNIT;
 use crate::fpga::{rate_word, start_mapped};
 use crate::packed::Width;
 
@@ -109,4 +110,46 @@ fn a_start_with_settings_keeps_words_0_to_9_and_never_names_one_input_for_every_
     // 32 lanes read the inputs as they are: there is nothing to name
     let all = start(rate_word(20, Width::W32), 0, None, None, 0, StartSettings::default());
     assert_eq!(all[6..9], [0, 0, 0]);
+}
+
+#[test]
+fn a_start_that_keeps_samples_has_words_12_and_13_and_the_others_as_before() {
+    let ring = RingCaps { most_units: 1_536 };
+    let settings = StartSettings { lanes: 0, wait_for_table: true, nonce: 7 };
+    let twelve = start(rate_word(4, Width::W8), 0, None, None, 0, settings);
+    // half a second of 8 channels at 250 MS/s: 31.25 million words of 4 samples
+    let keep = Keep::at_least(31_250_000, ring);
+    assert_eq!(keep, Keep { units: 1_536, words_a_note: 1_953_189 });
+    let words = keep.start(twelve);
+    assert_eq!(words[..12], twelve);
+    assert_eq!(words[12..], [1_536, 1_953_189]);
+    assert_eq!(Keep::from_start(&words), Some(keep));
+    // the words behind 11 say nothing to a design from before
+    assert_eq!(start_settings(&words), settings);
+
+    // it counts only with the words, with room, and when the start waits for the trigger
+    assert_eq!(Keep::from_start(&twelve), None);
+    assert_eq!(Keep::from_start(&words[..13]), None);
+    assert_eq!(Keep::from_start(&Keep { units: 0, ..keep }.start(twelve)), None);
+    let at_once = start(rate_word(4, Width::W8), 0, None, None, 0, StartSettings::default());
+    assert_eq!(Keep::from_start(&keep.start(at_once)), None);
+    // bits for a later design
+    let mut later = words;
+    later[12] |= 0xFFFF_F000;
+    assert_eq!(Keep::from_start(&later), Some(keep));
+}
+
+#[test]
+fn a_start_asks_for_at_least_the_time_and_no_more_than_the_margin_over_it() {
+    let ring = RingCaps { most_units: 1_536 };
+    for words in [0, 1, 15, 16, 17, 1_000_000, 1_000_001, (1 << 36) - 2_000] {
+        let noted = u64::from(Keep::at_least(words, ring).words_a_note) * u64::from(NOTES);
+        assert!((words + KEEP_MORE..words + KEEP_MORE + 16).contains(&noted), "{words}: {noted}");
+    }
+    // longer than the whole memory holds of a signal that stands still: as much as there is room for
+    let most_held = (u64::from(ring.most_units) * u64::from(RING_UNIT)) << 17;
+    assert!(u64::from(u32::MAX) * u64::from(NOTES) > most_held);
+    for words in [1 << 36, u64::MAX] {
+        assert_eq!(Keep::at_least(words, ring), Keep { units: 1_536, words_a_note: u32::MAX });
+    }
 }

@@ -7,7 +7,7 @@ use logica_fnirsi_dla_protocol::packed::{ChangesEncoder, FLAG_CHANGES};
 use super::*;
 
 /// The blocks' width and the bits between two samples compared: every width, and the folds.
-const MODES: [(Width, u32); 6] =
+pub const MODES: [(Width, u32); 6] =
     [(Width::W4, 4), (Width::W8, 8), (Width::W16, 16), (Width::W32, 32), (Width::W4, 2), (Width::W4, 1)];
 
 fn encoder((width, apart): (Width, u32), flush: u64) -> ChangesEncoder {
@@ -155,6 +155,7 @@ fn damaged_and_lost_blocks_of_changes_are_gaps() {
                     Item::Block(block) => taken.push(block),
                     Item::Refused(error) => panic!("{error}"),
                     Item::Run(_) | Item::Skipped { .. } => {}
+                    Item::About(about) => panic!("nothing asked for {about:?}"),
                 })
                 .unwrap();
         }

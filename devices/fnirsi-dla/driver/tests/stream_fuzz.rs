@@ -511,6 +511,7 @@ fn a_run_at_a_time(
             _ if was_done => {}
             Item::Skipped { bytes } => feeder.skipped(bytes),
             Item::Refused(error) => feeder.refused(&error),
+            Item::About(about) => panic!("nothing asked for {about:?}"),
         }
     });
     feeder.send(sink).unwrap();

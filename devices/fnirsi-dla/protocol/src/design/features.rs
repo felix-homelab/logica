@@ -4,7 +4,8 @@
 //! "The design reports itself"): the trigger, the threshold in volts, the outputs and the
 //! settings protocol. A design without a field does not have the feature; a reader that does not
 //! know the tag skips it. Added 2026-12-23 (#241). And tag 15, the blocks it sends, with
-//! tag 14, the interface number (#250), and tag 16, the model it is made for (#454).
+//! tag 14, the interface number (#250), and tag 16, the model it is made for (#454). And tag 17, what
+//! it can keep from before a trigger (#509).
 
 // the fields are bit fields of a word, cut to their width on purpose
 #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
@@ -34,6 +35,16 @@ pub const TAG_BLOCKS: u16 = 15;
 /// ([`crate::ours::MODEL_DLA32`], [`crate::ours::MODEL_DLA16`]). The two boards have their inputs on
 /// other pins. Added 2026-12-29 (#454); every design from before it is a DLA-32 Plus's.
 pub const TAG_MODEL: u16 = 16;
+
+/// Tag 17: the ring in the analyser's memory that holds the newest blocks until the trigger (ADR 0028).
+/// One word: in bits 11:0 the most it may hold, in units of [`RING_UNIT`] blocks. The other bits are
+/// for the Buffer mode (#471) and not looked at. Left out while the memory is not calibrated; a start
+/// asks for the ring with its words 12 and 13 ([`crate::settings::Keep`]). Added 2027-01-02 (#509).
+pub const TAG_RING: u16 = 17;
+/// The blocks in a unit of tag 17 and of a start's word 12.
+pub const RING_UNIT: u32 = 256;
+/// The bits of a count of such units.
+pub(crate) const RING_UNITS: u32 = 0xFFF;
 
 /// In tag 15's flags: the design sends blocks of changes (`packed::FLAG_CHANGES`, ADR 0021).
 pub const BLOCKS_CHANGES: u32 = 0x01;
@@ -187,6 +198,20 @@ pub struct SettingsCaps {
     pub lanes_in_use: bool,
 }
 
+/// What a design can keep from before its trigger ([`TAG_RING`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RingCaps {
+    /// The most units of [`RING_UNIT`] blocks the ring may hold, 1 to 4,095.
+    pub most_units: u16,
+}
+
+impl RingCaps {
+    /// The same in blocks.
+    pub const fn most_blocks(&self) -> u32 {
+        self.most_units as u32 * RING_UNIT
+    }
+}
+
 /// The features a design says, each absent when it does not have it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Features {
@@ -203,6 +228,9 @@ pub struct Features {
     /// The model byte it is made for ([`TAG_MODEL`]); `None` when it does not say, which is a
     /// DLA-32 Plus.
     pub model: Option<u8>,
+    /// It holds blocks from before the trigger ([`TAG_RING`]). Whether it can now is for
+    /// [`super::Report::ring`] to say.
+    pub ring: Option<RingCaps>,
 }
 
 impl Features {
@@ -247,6 +275,9 @@ impl Features {
         }
         if let Some(model) = self.model {
             fields.extend(field(TAG_MODEL, &[u32::from(model)]));
+        }
+        if let Some(ring) = self.ring {
+            fields.extend(field(TAG_RING, &[u32::from(ring.most_units)]));
         }
     }
 
@@ -306,6 +337,10 @@ impl Features {
                 let [model, ..] = *body else { return Err(short) };
                 self.model = Some(u8::try_from(model).unwrap_or(u8::MAX));
             }
+            TAG_RING => {
+                let [word, ..] = *body else { return Err(short) };
+                self.ring = Some(RingCaps { most_units: (word & RING_UNITS) as u16 });
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -332,6 +367,9 @@ impl Features {
             .is_some_and(|s| s.version == 0 || usize::from(s.status_words) < super::status::STATUS_WORDS)
         {
             return wrong("the settings have version 0 or fewer status words than a status has");
+        }
+        if self.ring.is_some_and(|r| r.most_units == 0 || u32::from(r.most_units) > RING_UNITS) {
+            return wrong("the ring for the time before the trigger holds no block, or more than it can say");
         }
         Ok(())
     }
