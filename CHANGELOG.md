@@ -12,10 +12,14 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - Quitting Logica, also by closing its window or shutting the computer down, now stops running
   captures, switches outputs off and closes the analysers before it ends, within a few seconds.
   Before, the analyser went on capturing and the capture was lost; now it is under Recent at the
-  next start. Saving a long capture that keeps only its newest part takes a while; Logica waits for it, and for
-  a file you are saving, and a window says so. Working files that such captures left behind are
-  removed. Closing Logica while firmware is written asks first. `logica mcp --headless` ends
-  the same way on Ctrl-C, without keeping captures. (#507)
+  next start. Saving a long capture that keeps only its newest part takes a while; Logica waits for
+  it, and for a file you are saving, and a window says so. Working files that such captures left
+  behind are removed. Closing Logica while firmware is written asks first. `logica mcp --headless`
+  ends the same way on Ctrl-C, without keeping captures. (#507)
+- A triggered capture of 32 samples or fewer from a DLA with Logica's firmware holds the sample that
+  met the condition also when the capture design fires sooner than its usual window of samples
+  before the trigger, with the mark on it. The design of the released firmware does not do that, so
+  nothing changes with it. (#510)
 - A capture that failed says each thing once: why, then that what was captured is kept, only when
   something is, then the technical detail. Before, an unplugged analyser was reported with that
   sentence twice and the detail between them. (#505)

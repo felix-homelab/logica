@@ -372,6 +372,19 @@ impl Feeder {
         self
     }
 
+    /// The trigger's block begins with stream sample `first`, the trigger's. A design that fired
+    /// before its window was full has fewer samples before that one, so a capture that keeps
+    /// fewer than those 32 would begin behind it: it begins with it instead (#491). To be told
+    /// before the block's samples are fed.
+    pub fn trigger_block(&mut self, first: u64) {
+        let at = first.saturating_mul(self.times);
+        // nothing is handed on yet then: what came before is all before `skip`
+        if !self.begun && at < self.skip {
+            self.skip = at;
+            self.base = self.base.map(|base| base.min(at));
+        }
+    }
+
     /// Every run goes as edges, as it did before busy blocks could go as bits: the reference
     /// that the tests compare the other way to.
     #[must_use]
@@ -1346,6 +1359,9 @@ impl Intake {
                 #[allow(clippy::cast_possible_truncation)]
                 Item::Run(run) => runs.push((run.value, (run.count - 1) as u32)),
                 Item::Block(taken) => {
+                    if taken.trigger && !*fired {
+                        feeder.trigger_block(taken.first);
+                    }
                     failed = feeder.block(taken.first, runs, sink).err();
                     runs.clear();
                     // also of a block that completed the capture: samples dropped before it may be in it
