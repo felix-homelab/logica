@@ -230,10 +230,10 @@ pub fn decoded_bytes(c: &Capture) -> u64 {
     (decoders + analog) as u64
 }
 
-/// The memory the engine counts for one capture: its store outside and inside the cache, and
-/// everything decoded.
+/// The memory the engine counts for one capture: its store outside and inside the cache,
+/// everything decoded and the places where samples were lost.
 pub fn accounted_bytes(c: &Capture) -> u64 {
-    store_bytes(&c.store) + decoded_bytes(c)
+    store_bytes(&c.store) + decoded_bytes(c) + c.gaps.bytes()
 }
 
 /// What a decode of a capture may take of the memory for everything decoded.
