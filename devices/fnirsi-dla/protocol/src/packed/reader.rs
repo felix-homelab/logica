@@ -6,7 +6,7 @@
 use core::fmt;
 
 use super::{
-    BLOCK_BYTES, Decoder, MAGIC, PackedError, Run, StartRule, Taken, VERSION, Width, block_from_bytes,
+    Ahead, BLOCK_BYTES, Decoder, MAGIC, PackedError, Run, StartRule, Taken, VERSION, Width, block_from_bytes,
     crc32_of,
 };
 
@@ -181,16 +181,6 @@ impl Sequencer {
         self
     }
 
-    /// The samples of plain blocks are not handed on as runs: only the block's [`Item::Block`]
-    /// comes, and whoever has the frame takes them from it as they are ([`super::plain_words`]).
-    /// A busy stream is all plain blocks, and a run for each change of it costs more than the
-    /// samples do.
-    #[must_use]
-    pub const fn leaving_plain(mut self) -> Self {
-        self.decoder.leaves_plain = true;
-        self
-    }
-
     /// The width of the samples it reads.
     pub const fn width(&self) -> Width {
         self.decoder.width
@@ -204,13 +194,49 @@ impl Sequencer {
     /// Takes the next frame and hands what it holds to `out`. Fails once too much of the stream
     /// was unreadable; the caller stops there.
     pub fn frame<F: FnMut(Item) + ?Sized>(&mut self, frame: &Frame, out: &mut F) -> Result<(), ReadError> {
+        self.sequence(frame, None, None, out)
+    }
+
+    /// [`Sequencer::frame`], but the samples of a busy block are appended to `words` as whole words
+    /// (the first sample in the lowest bits, as a plain block holds them) and no run is made of them:
+    /// a plain block, and a block of changes in which at least a quarter of the words change. Such a
+    /// signal is a run for nearly every sample, which costs more than the samples do. Nothing is
+    /// appended for a block that is refused.
+    pub fn frame_words<F: FnMut(Item) + ?Sized>(
+        &mut self,
+        frame: &Frame,
+        words: &mut Vec<u32>,
+        out: &mut F,
+    ) -> Result<(), ReadError> {
+        self.sequence(frame, None, Some(words), out)
+    }
+
+    /// [`Sequencer::frame_words`] for a block of changes that `ahead` has read already, which
+    /// must be this frame's block, read with this sequencer's width. Nothing of it is read again.
+    pub fn frame_ahead<F: FnMut(Item) + ?Sized>(
+        &mut self,
+        frame: &Frame,
+        ahead: Option<&Ahead>,
+        words: &mut Vec<u32>,
+        out: &mut F,
+    ) -> Result<(), ReadError> {
+        self.sequence(frame, ahead, Some(words), out)
+    }
+
+    fn sequence<F: FnMut(Item) + ?Sized>(
+        &mut self,
+        frame: &Frame,
+        ahead: Option<&Ahead>,
+        words: Option<&mut Vec<u32>>,
+        out: &mut F,
+    ) -> Result<(), ReadError> {
         match frame {
             Frame::Block(block) => {
                 if self.skipped > 0 {
                     out(Item::Skipped { bytes: self.skipped });
                     self.skipped = 0;
                 }
-                match self.decoder.take_checked(block, &mut |run| out(Item::Run(run))) {
+                match self.decoder.take_into(block, ahead, words, &mut |run| out(Item::Run(run))) {
                     Ok(taken) => {
                         self.in_a_row = 0;
                         self.in_stretch = false;
