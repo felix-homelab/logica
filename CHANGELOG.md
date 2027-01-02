@@ -7,6 +7,13 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Changed
+
+- The computer takes and stores a busy signal of the DLA's packed stream about 1.5 times as
+  fast at 4 channels and 1 GS/s and the other rates where every sample is new: busy blocks are read
+  on two threads and go to the capture as samples, and the capture sums up a busy channel with less
+  work. (#PRNUM)
+
 ### Fixed
 
 - A capture that failed says each thing once: why, then that what was captured is kept, only when

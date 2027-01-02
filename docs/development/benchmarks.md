@@ -6,6 +6,80 @@ November 2026 were measured in the first code base (`logica-rust`), before the r
 ([ui.md](ui.md#performance-budgets)) are checked on a reference machine before a release; numbers
 from other machines are indications only.
 
+## The doubled rates (January 2027, issue #250)
+
+4 channels at 1 GS/s, 8 at 500 MS/s, 16 at 250 and 32 at 125 are 500 MB/s of plain samples on a
+link that carries about 300, so a busy signal comes as blocks of changes. `crates/engine`'s
+`intake` bench has each mode with a quiet, ordinary (SPI at 10 MHz), busy (a 50 MHz bus) and
+worst-case signal (noise held for as long as keeps it near 300 MB/s), as multiples of the mode's
+rate: 1.00 is just in time. Apple M5 (4 fast cores and 6 others), no analyser.
+
+```
+LOGICA_BENCH_BLOCKS=changes LOGICA_BENCH_PIECE=4096 LOGICA_BENCH_STAGES=parts,engine \
+  LOGICA_BENCH_SIGNALS='4ch1000*,8ch500*,16ch250*,32ch125*' \
+  cargo bench -p logica-engine --bench intake
+```
+
+The whole path (the driver's stages, the engine's intake and the store with its working file) for
+4 s, then the same as a ring capture of 256 MB (`LOGICA_BENCH_KEEP_MB=256`), before and after
+this change, the two in turn three times: lowest / median. Other builds ran beside it, with a
+one-minute load of 4.4 to 10 (median 6.6), so an idle computer does better.
+
+| Mode, signal | Before | After | Ring before | Ring after |
+|---|---|---|---|---|
+| 4 ch 1 GS/s, busy | 0.76 / 0.88 | 1.17 / 1.39 | 0.73 / 0.97 | 1.16 / 1.26 |
+| 4 ch 1 GS/s, worst | 0.73 / 0.74 | 1.11 / 1.39 | 0.72 / 0.92 | 1.06 / 1.11 |
+| 8 ch 500 MS/s, busy | 0.88 / 0.93 | 1.05 / 1.26 | 0.92 / 1.17 | 1.30 / 1.34 |
+| 8 ch 500 MS/s, worst | 1.02 / 1.12 | 1.11 / 1.31 | 1.01 / 1.33 | 1.40 / 1.51 |
+| 16 ch 250 MS/s, busy | 1.27 / 1.30 | 1.61 / 1.84 | 1.13 / 1.56 | 1.63 / 1.66 |
+| 16 ch 250 MS/s, worst | 1.25 / 1.27 | 1.45 / 1.48 | 1.19 / 1.52 | 1.31 / 1.50 |
+| 32 ch 125 MS/s, busy | 1.68 / 2.37 | 1.88 / 2.39 | 1.45 / 2.05 | 1.84 / 2.19 |
+| 32 ch 125 MS/s, worst | 1.42 / 1.43 | 1.34 / 1.39 | 1.83 / 1.83 | 1.78 / 1.79 |
+| 4 ch 500 MS/s, busy | 1.57 / 1.78 | 2.08 / 2.25 | 1.22 / 1.74 | 2.14 / 2.19 |
+| 4 ch 500 MS/s, worst | 3.15 / 3.21 | 3.12 / 3.21 | 4.29 / 4.32 | 3.85 / 4.37 |
+| 8 ch 250 MS/s, busy | 1.85 / 2.18 | 2.39 / 2.76 | 1.57 / 2.00 | 2.67 / 2.80 |
+| 8 ch 250 MS/s, worst | 3.19 / 3.29 | 3.02 / 3.20 | 3.49 / 4.21 | 4.02 / 4.29 |
+| 16 ch 125 MS/s, busy | 2.36 / 2.40 | 2.65 / 3.32 | 1.72 / 2.24 | 3.17 / 3.25 |
+| 16 ch 125 MS/s, worst | 3.31 / 3.35 | 3.13 / 3.31 | 3.04 / 4.20 | 3.15 / 3.53 |
+| 32 ch 50 MS/s, busy | 6.8 / 8.1 | 7.0 / 7.3 | 7.8 / 9.0 | 7.5 / 8.6 |
+| 32 ch 50 MS/s, worst | 3.80 / 3.91 | 3.68 / 3.79 | 5.14 / 5.25 | 5.25 / 5.25 |
+
+Quiet and ordinary signals take the path at 5 times real time or more (one run each).
+
+Each stage alone on one thread (`parts`, medians, doubled rates, busy and worst-case signals;
+`before > after`). Framing is above 70 times real time everywhere.
+
+| Mode, signal | Decoding | Feeding | Store (disk) |
+|---|---|---|---|
+| 4 ch 1 GS/s, busy | 0.98 > 1.28 | 2.56 > 3.83 | 1.28 > 1.88 |
+| 4 ch 1 GS/s, worst | 0.97 > 1.29 | 2.28 > 3.89 | 1.84 > 1.91 |
+| 8 ch 500 MS/s, busy | 1.21 > 1.44 | 3.49 > 7.32 | 2.57 > 2.46 |
+| 8 ch 500 MS/s, worst | 1.52 > 1.58 | 3.26 > 4.44 | 1.81 > 1.95 |
+| 16 ch 250 MS/s, busy | 1.66 > 1.93 | 1.94 > 3.20 | 3.34 > 3.51 |
+| 16 ch 250 MS/s, worst | 1.92 > 2.21 | 2.04 > 3.22 | 2.23 > 2.29 |
+| 32 ch 125 MS/s, busy | 1.97 > 2.39 | 2.60 > 6.60 | 4.03 > 4.25 |
+| 32 ch 125 MS/s, worst | 4.12 > 4.61 | 3.98 > 6.73 | 1.84 > 2.19 |
+
+**Which thread does what.** The device thread reads the link; `dla-framing` checks checksums;
+`dla-decoding` reads the blocks in order; `dla-feeding` makes each channel's edges or bits; the
+capture's intake thread applies them to the store, a channel after the other. Before, the decoder
+made a run of every change of a busy signal, which the feeder then turned back into bits, and was
+the limit; the store's thread was next.
+
+**What changed.**
+
+- A block of changes in which a quarter of the words or more change goes on as words of samples,
+  as a plain block does, so no run is made of it.
+- The decoding stage reads the blocks of changes of a busy batch on two threads: reading one needs
+  nothing of the blocks before it. They are then taken in order.
+- The store works out the level at each summary bucket's start from whether the buckets before it
+  hold an odd number of edges, and sums the coarse summary from the fine one.
+
+**What is left.** On this loaded computer 4 channels at 1 GS/s and 8 at 500 MS/s are at 1.1 to 1.4
+times real time for a busy signal or noise. The decoding thread and the store's thread are still
+the two long ones; the store could take its channels beside each other. Not measured: the reads of
+the link themselves, and a run against the analyser.
+
 ## The live intake of the packed stream (December 2026)
 
 `LOGICA_BENCH_PIECE` sets the bytes of the pieces the intake is fed (default 358,400). On macOS
