@@ -23,7 +23,7 @@ module fast_dla16_top #(
     output wire [3:0]  pwm_out,
     output wire        threshold_level,
     output wire        threshold_sign,
-    input  wire [15:0] input_a,
+    inout  wire [15:0] input_a,      // low for 1 us once (rtl/input_release.v), else inputs
 
     output wire        ddr_ck_p,
     output wire        ddr_ck_n,
@@ -45,6 +45,9 @@ module fast_dla16_top #(
     wire         clk, ready, calibrated;
     wire         wr_valid, wr_ready, rd_valid, rd_ready, empty;
     wire [127:0] wr_data, rd_data;
+
+    // inputs the pins hold high since the supply came on let go (issue #449)
+    input_release #(.CHANNELS(16)) held (.clk_50m(clk_50m), .steady(ready), .pins(input_a));
 
     memory_buffer memory (
         .clk_50m(clk_50m), .clk(clk), .ready(ready), .calibrated(calibrated),

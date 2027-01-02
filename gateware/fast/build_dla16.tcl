@@ -11,6 +11,8 @@
 set here [file normalize [file dirname [info script]]]
 
 add_design "$here/dla16/fast_dla16_top.v"
+add_design "$here/rtl/input_release.v"
+add_design "$here/rtl/pin_release.v"
 add_design "$here/rtl/fast_design.v"
 add_design "$here/rtl/fast_clocks.v"
 add_design "$here/dla16/dla16_inputs.v"
@@ -55,9 +57,14 @@ foreach line [lines_of "$here/constraints/fast_memory.fdc"] {
     if {[string match "*p:input_a*" $line]} { incr left_out } else { lappend kept $line }
 }
 if {$left_out != 128} { error "the release's constraints have $left_out lines on its 32 inputs, not 128" }
+# and the settings that let the pins go low once, of the inputs this model has
+set released {}
+foreach line [lines_of "$here/constraints/input_release.fdc"] {
+    if {![regexp {p:input_a\[([0-9]+)\]} $line all input] || $input < 16} { lappend released $line }
+}
 set merged [file normalize dla16_merged.fdc]
 set file [open $merged w]
-puts $file [join [concat $kept [lines_of "$here/dla16/constraints.fdc"]] "\n"]
+puts $file [join [concat $kept [lines_of "$here/dla16/constraints.fdc"] $released] "\n"]
 close $file
 add_constraint $merged
 
