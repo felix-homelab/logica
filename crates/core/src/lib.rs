@@ -12,5 +12,6 @@ pub mod io;
 pub mod lacap;
 pub mod measure;
 pub mod store;
+pub mod trigger;
 
 pub use store::{Level, Sample};

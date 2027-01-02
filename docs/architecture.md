@@ -140,7 +140,8 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
 ```
 crates/
   core/        logica-core: data model, chunked capture store, level of detail, the .lacap
-               container, measurements, value series and scaling of virtual analog channels.
+               container, measurements, the trigger search, value series and scaling of virtual
+               analog channels.
                No I/O of its own; builds for WebAssembly.
   protocols/   logica-protocols: bus grouping, detectors, streaming decoders, stacked decoders,
                custom protocols, virtual analog sources and ADC presets, queries, the byte
@@ -295,12 +296,34 @@ is offset 0, and every chunk can be read on its own.
 - Reading: level at a sample; a level cursor (amortised O(1) for increasing positions); edges in a
   range; an incremental edge stream; merged **edge batches** for decoders (sample, channel slot and
   new level per edge, plus `end`: every edge before `end` has been delivered; a batch never splits
-  the edges of one sample; edges at the same sample come in slot order); and windows of absolute
-  edge positions for measurement and detection.
+  the edges of one sample; edges at the same sample come in slot order); windows of absolute
+  edge positions for measurement and detection; and **words** of 64 samples of a channel with the
+  level before them and the sample up to which nothing changes, for a search that compares many
+  samples at once and passes over the rest.
 - Writing: transition lists, per-channel bit blocks and packed samples, each continuing exactly
   where the channel's data ends. Data at sample 0 defines the initial level. Readers see every
   sample written on all channels, including the chunk still being written, so a live view is never
   a whole chunk behind.
+
+### The trigger (#508)
+
+`core::trigger` looks for a trigger in the store while the samples come in, for a capture whose
+trigger Logica looks for instead of the analyser. The engine does not use it yet.
+
+A rule is 1 to 16 steps. One meaning holds for every analyser:
+
+- A sample matches a step when all its conditions (low, high, rising, falling, change) hold on it.
+  An edge compares with the sample before, so the capture's first sample has none.
+- A step with an edge counts every sample that matches. A step of low and high only counts each
+  time it becomes true, and at once if it is true at the first sample it looks at.
+- A step is complete when it has counted to its count (1 to 255), and the next one looks from the
+  sample after. The sample that completes the last step is the trigger.
+
+A search goes through the store once, in as many looks as the samples take to come, and says from
+which sample on nothing may be dropped yet. It finds the first trigger from a given sample on; the
+next one is another search from the sample after. A stretch of lost samples holds its levels, so
+nothing fires in it, and a change during it is an edge on the first sample after it. If the store
+dropped samples before they were looked at, the search fails instead of passing over them.
 
 ### Level of detail
 
