@@ -11,7 +11,8 @@ can be short. Use a general agent only for something none of them covers.
 
 ## Limits
 
-- **At most five agents at once.** Independent work in parallel; dependent work in turn.
+- **At most ten agents at once.** That is a ceiling, not a target: only independent work runs in
+  parallel, dependent work in turn.
 - **Isolation:** every agent that edits files runs with `isolation: "worktree"`, never in the main
   checkout. Agents never touch `.claude/worktrees/` of others.
 - **Model:** Sonnet by default; Opus only for hard design work (`logica-architect`, a store or
