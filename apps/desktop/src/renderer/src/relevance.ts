@@ -27,7 +27,7 @@ export const growing = (state: string, decoders: readonly ({ decoding?: boolean 
 
 /** The session summary: anything recorded, captures, leases; views only from others. */
 export const sessionNeeds = (e: EngineEvent): boolean =>
-  ['state.changed', 'capture.done', 'capture.limit', 'lease.changed', 'device.disconnected'].includes(e.event) ||
+  ['state.changed', 'capture.done', 'capture.limit', 'lease.changed', 'device.disconnected', 'device.inputs'].includes(e.event) ||
   (e.event === 'view.changed' && e.actor !== 'user');
 
 /**

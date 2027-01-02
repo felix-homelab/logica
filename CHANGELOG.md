@@ -15,6 +15,9 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   `device.checkInputs` and `device.reload` (MCP: `device` with `check_inputs` and `reload`) look on
   request and load the FPGA anew, which frees the inputs whose wires are off or LOW and switches
   every output off. FNIRSI's firmware is not affected. (#516)
+- The window marks a held input with a sign on its channel, says why, and offers to reload the FPGA, asking first;
+  then it says which inputs are free. A capture in which a held input reads HIGH says so in a
+  warning. (#517)
 
 ### Changed
 

@@ -1,12 +1,9 @@
 // Live capture from the virtual analyser (`logica-vla`, a separate program on a loopback port),
 // through the analyser panel: the settings are checked while choosing, the capture appears as a
 // tab at once, the view follows the newest data, and stopping ends it with what arrived.
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { join } from 'node:path';
-import { promisify } from 'node:util';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { Agent, repo, start } from './helpers';
+import { Agent, analyser, repo, start } from './helpers';
 
 async function shot(page: Page, name: string): Promise<void> {
   if (process.env.LOGICA_SHOTS) await page.screenshot({ path: `${process.env.LOGICA_SHOTS}/${name}.png` });
@@ -15,35 +12,6 @@ async function shot(page: Page, name: string): Promise<void> {
 async function axe(page: Page, what: string): Promise<void> {
   const r = await new AxeBuilder({ page }).setLegacyMode(true).analyze();
   expect(r.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join('; ')})`), `axe on ${what}`).toEqual([]);
-}
-
-// built once, then started directly: `cargo run` on Windows runs the program as its own child,
-// which killing cargo leaves running (still listening), so a test could not make it go away
-let built: Promise<string> | null = null;
-function program(): Promise<string> {
-  built ??= promisify(execFile)('cargo', ['build', '-q', '-p', 'logica-vla'], { cwd: repo, timeout: 600_000 }).then(() =>
-    join(repo, 'target', 'debug', process.platform === 'win32' ? 'logica-vla.exe' : 'logica-vla'),
-  );
-  return built;
-}
-
-/** Starts the virtual analyser on a free port (built by cargo first); resolves with its address. */
-async function analyser(extra: string[] = []): Promise<{ at: string; proc: ChildProcess }> {
-  const proc = spawn(await program(), ['--listen', '127.0.0.1:0', '--seed', '5', ...extra], { cwd: repo });
-  return new Promise((resolve, reject) => {
-    let out = '';
-    const timer = setTimeout(() => reject(new Error(`logica-vla did not start within 3 minutes: ${out}`)), 180_000);
-    proc.stdout?.on('data', (b: Buffer) => {
-      out += String(b);
-      const m = /Listening on (\S+)\./.exec(out);
-      if (m?.[1]) {
-        clearTimeout(timer);
-        resolve({ at: m[1], proc });
-      }
-    });
-    proc.stderr?.on('data', (b: Buffer) => (out += String(b)));
-    proc.on('exit', (code) => reject(new Error(`logica-vla ended (${code}): ${out}`)));
-  });
 }
 
 const captured = async (page: Page): Promise<string> => (await page.locator('.live__time').textContent()) ?? '';

@@ -7,12 +7,13 @@
 //! keeps its supply, so a steady HIGH there is the signal, and an edge or a LOW on a held input
 //! says without a look that it is free.
 
+use logica_core::capture::{Note, NoteLevel};
 use logica_core::store::{CaptureStore, Level};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::devices::{
-    DeviceRef, UNPLUGGED, connected_device, drop_gone, entry, need_free, read_outputs, use_lease,
+    DeviceRef, UNPLUGGED, connected_device, drop_gone, entry, labels, need_free, read_outputs, use_lease,
 };
 use super::{CommandError, Done, ErrorCode, err, out};
 use crate::contract::Event;
@@ -127,6 +128,10 @@ fn steady_high(store: &CaptureStore, slot: usize) -> bool {
 /// Looks again where the capture just ended gives a reason to (see the module's words).
 pub(crate) fn after_capture(e: &mut Engine, capture: &str, devices: &[String]) {
     // the store's channels are the devices' configured ones, one device after the other
+    // with several devices a channel's number alone does not say whose it is
+    let models = devices.iter().filter_map(|id| e.devices.get(id)?.device.as_ref());
+    let models: Vec<String> = models.map(|dev| dev.info().model.clone()).collect();
+    let names = (models.len() > 1).then(|| labels(&models));
     let mut slot = 0;
     let mut seen = Vec::new();
     for id in devices {
@@ -145,7 +150,7 @@ pub(crate) fn after_capture(e: &mut Engine, capture: &str, devices: &[String]) {
     if e.captures.get(capture).is_none_or(|c| c.store.slots() != slot) {
         return;
     }
-    for (id, steady, moved) in seen {
+    for (k, (id, steady, moved)) in seen.into_iter().enumerate() {
         let Some(d) = e.devices.get_mut(&id) else { continue };
         let known = d.held.as_ref().map(|held| {
             // a LOW or an edge says that an input is free
@@ -157,14 +162,40 @@ pub(crate) fn after_capture(e: &mut Engine, capture: &str, devices: &[String]) {
         };
         if !ask {
             keep(e, &id, known);
-            continue;
+        } else {
+            let looked = d.device.as_mut().map(|dev| dev.held_inputs());
+            read_outputs(d);
+            match looked {
+                Some(Ok(held)) => keep(e, &id, held),
+                Some(Err(_)) if drop_gone(e, &id) => {}
+                _ => keep(e, &id, known),
+            }
         }
-        let looked = d.device.as_mut().map(|dev| dev.held_inputs());
-        read_outputs(d);
-        match looked {
-            Some(Ok(held)) => keep(e, &id, held),
-            Some(Err(_)) if drop_gone(e, &id) => {}
-            _ => keep(e, &id, known),
-        }
+        let name = names.as_ref().and_then(|names| names.get(k));
+        note(e, capture, &id, name.map(String::as_str), &steady);
     }
+}
+
+/// Says in the capture itself which of its steady HIGH channels are held, so that it stands there
+/// for whoever reads it, also once it is saved.
+fn note(e: &mut Engine, capture: &str, device: &str, name: Option<&str>, steady: &[u32]) {
+    let Some(held) = e.devices.get(device).and_then(|d| d.held.as_ref()) else { return };
+    let named: Vec<String> = steady
+        .iter()
+        .filter(|channel| held.contains(channel))
+        .map(|channel| format!("CH{channel}"))
+        .collect();
+    if named.is_empty() {
+        return;
+    }
+    let Some(c) = e.captures.get_mut(capture) else { return };
+    let whose = name.map_or_else(String::new, |name| format!("{name}: "));
+    c.meta.notes.push(Note {
+        level: NoteLevel::Warning,
+        message: format!(
+            "{whose}Held HIGH: {}. The analyser reads HIGH there whatever the wire does (or the signal is above 9 V), so this is not what was on the wire. Take the wire off or set it LOW, then reload the FPGA.",
+            named.join(", ")
+        ),
+    });
+    e.changed();
 }
