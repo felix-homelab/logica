@@ -33,6 +33,8 @@ bash gateware/fast/sim/check_gate.sh
 bash gateware/fast/sim/check_outputs.sh
 # the status light on its own, and that a fault in it is found
 bash gateware/fast/sim/check_light.sh
+# the input pins low once after the start (rtl/input_release.v)
+bash gateware/fast/sim/check_pin_release.sh
 # the modes and their divider on their own, and that a fault in them is found
 bash gateware/fast/sim/check_modes.sh
 # the settings frames on their own, and that a fault in them is found; then the frames to the

@@ -209,6 +209,10 @@ in:
 
 IN2, on its pull-up, was stuck in those plug-ins too. The remedy is to plug in again with that wire off or at 0 V.
 
+**The FPGA design after 0.1.1 lets such inputs go itself** ([how, and what was
+measured](../../../gateware/fast/README.md#inputs-held-high)). It has not been through a plug-in yet, so this
+comparison does not count it.
+
 **Ours before the restart** (the older image, 2026-12-29, the wires and way of plugging in as with FNIRSI's, one
 plug-in each) had 25 silent inputs with open wires and 32 with the wires LOW when a 20 million signal followed. None
 was silent when the first signal ran at 10 thousand or 1 million, after a driven HIGH, or with the signal running

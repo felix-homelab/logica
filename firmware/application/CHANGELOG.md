@@ -11,6 +11,10 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 ### Fixed
 
+- An input whose wire is HIGH while the analyser starts no longer stays stuck HIGH (#449). Once after
+  each start, the FPGA design pulls all its inputs LOW for a millionth of a second. A connected 3.3 V signal
+  then gives about 35 millionths of an ampere. Tried on one DLA-32 Plus with the design loaded over USB, not by
+  plugging in, and with 3.3 V signals only; not tried on a DLA-16 Plus.
 - A capture that the computer stops reading, because Logica crashed, was killed or froze, now ends
   on the analyser too: 2 seconds after it has data that nobody takes, the light goes back from
   purple to ready. Before, it stayed purple until the next capture. A capture with nothing to send,

@@ -517,8 +517,10 @@ an edge from a 20 M steps/s signal, and the rounds; sign 0 with duty 0 was tried
   logic ([at a level](#an-input-at-a-level-while-plugging-in)). In these rounds the first edge of a
   3.3 V signal that drove the wires to 0 V freed them. When they came off without going LOW they stayed
   held. With sign 0, going down to 0.2 V did not free an input that had rested at 1.2 to 3.1 V. So the
-  remedy is to plug in again with that wire off or at 0 V, and not to wait for a signal. Freeing the inputs in the running design is an idea for later
-  ([#457](https://github.com/felix-homelab/logica/issues/457)).
+  remedy is to plug in again with that wire off or at 0 V, and not to wait for a signal. **The design after
+  0.1.1 closes this gap itself:** it pulls its input pins LOW for 1 us after it has started
+  ([gateware/fast](../../gateware/fast/README.md#inputs-held-high)). The restart stays, for designs
+  without that.
 - **From outside** a held input is freed by a wire that is driven HIGH, for a millisecond or a second, and
   then switches without being let go: 0 silent in 20 of 20 rounds. A HIGH that is let go, or a LOW
   alone, did not free them. A fast signal alone is not reliable (2026-12-30, below).

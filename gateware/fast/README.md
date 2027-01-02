@@ -511,6 +511,30 @@ the model's figures). This is the design to be released. Three parameters of the
   `dla_flow` and `dla_accept` print both. A turn of the link's word that no block shows, because
   the signal needs less than `PLAIN_FROM` anyway, is not counted.
 
+### Inputs held high
+
+An input pin whose wire is HIGH when the FPGA gets its supply is held HIGH from then on: it ignores its
+wire and the threshold ([#449](https://github.com/felix-homelab/logica/issues/449)). The level in the
+first 5 ms or so of the supply decides, long before a design is loaded, and no pull, keeper or hysteresis
+setting of the pins changed it ([on the bench](#on-the-bench-inputs-held-high-2027-01-02)). So the two
+designs that are released pull all their input pins LOW once, which lets a held pin go:
+
+- **One window of 1 us, 1 ms after the clocks run** (`rtl/input_release.v`, `rtl/pin_release.v`). Before
+  and after it the pins are inputs. The value driven is a constant 0 and the enable is 0 from the
+  configuration on.
+- **Nothing opens it again** until the FPGA loads a design anew: no command, no start of a capture, no
+  reset. A capture that started in the design's first millisecond would record it as 1 us of LOW.
+- **A stopped clock ends it.** The window is counted on the board's 50 MHz, its permit on the FPGA's own
+  oscillator (`GTP_OSC_E1`, about 10 MHz), and either ends it when the other stops. If both stopped in
+  that same microsecond the pins would stay LOW, at the current below.
+- **What a connected circuit sees:** its wire pulled towards 0 V for 1 us through about 95 kOhm: some 35 uA
+  from a wire at 3.3 V. The resistance is measured on one DLA-32 Plus; the most the FPGA's pin has to take,
+  with the threshold's network and the hold, is calculated at 0.4 mA a pin and 13 mA for all 32. The drive is
+  the weakest there is (4 mA) and the slew slow.
+- **The second pins** of the inputs are not driven.
+
+The bench builds (`fast_release_top`, `fast_changes_top`, the patterns) do not have it.
+
 ### The DLA-16 Plus
 
 `fast_dla16_top` (`build_dla16.tcl`, #454) is the design of the section before for the other model,
@@ -643,6 +667,46 @@ levels make the design go over and back often. What is still to be tested:
 
 - **A long run**, an hour or more at the release's top rates.
 - **The app's window** with this design, idle and while it draws a busy capture.
+
+### On the bench: inputs held high (2027-01-02)
+
+One DLA-32 Plus with firmware 0.1.1 and the test board at 3.3 V, each design loaded over USB and not installed:
+build 540 (`76087bb3...`, `fast_needed_top` with the release of held inputs) and its control, `main` without it
+(504, `aa0a671b...`). IN21 is left out, its wire is swapped with IN22's. Every start: the supply off for 1.2 s, then the load,
+with 1 to 6 wires at random HIGH throughout, HIGH and let go 0.6 s into the load, LOW, or all open. "Held" is
+HIGH at the highest threshold, 9.3 V. The two designs took turns in random order. So that the threshold at the
+start counts too, both were also built with it at -5 V (541, 552) and at 9.3 V (549, 553), there with the window after 100 ms.
+
+| Threshold at the start | Wires | With it: starts with a held input | `main`: starts with a held input (inputs) |
+|---|---|---|---|
+| 0.9 V, as released | HIGH throughout | **0 of 20** | 20 of 20 (56 of 66) |
+| | HIGH, let go | **0 of 20** | 19 of 20 (45 of 56) |
+| | open; LOW | 0 of 20; 0 of 20 | 0 of 20; 0 of 20 |
+| -5 V | HIGH throughout | **0 of 20** | 5 of 6 (16 of 22) |
+| | HIGH, let go | **0 of 20** | 6 of 6 (13 of 15) |
+| | open; LOW | 0 of 20; 0 of 20 | 0 of 6; 0 of 6 |
+| 9.3 V | HIGH throughout | **0 of 20** | 5 of 6 (16 of 22) |
+| | HIGH, let go | **0 of 20** | 6 of 6 (15 of 19) |
+| | open; LOW | 0 of 20; 0 of 20 | 0 of 6; 0 of 6 |
+
+**All 31 wires at once:** brought HIGH just before the supply returned, after 1.5 s without it, no input was held in
+20 of 20 starts with it, and 150 of 155 in 5 of 5 with the control. (HIGH all the time while the supply is off, 12
+wires or more leave no input held with either design, up to 15 s: presumably they feed the FPGA, so that its supply
+never goes away. Those starts say nothing about the change.)
+
+- **It stays free.** Each input was looked at with its wire as it was during the start and once more after
+  the wire was let go. After every start all inputs followed 0 V and 3.3 V at a threshold of 1.6 V.
+- **The threshold is where it was:** at 16 settings from -5.1 to 5.1 V the other 30 inputs read 0 V and 3.3 V right, and
+  IN23 turns over at the same duty as with the control, within one step (4.4 mV), at nine levels from 0.3 to
+  3.1 V; two rounds each, in turn.
+- **The edges are where they were:** the board's `loop` at the release's top rates, 1 and 2 channels at
+  1 GS/s, 4 at 500, 8 at 250, 16 at 125 and 32 at 50 MS/s, with up to 30 million steps a second, 2.6 s each, twice: `PASSED` 12 of 12 with it and 12 of 12 with the control.
+- **Settings of the pins do not help.** With the keeper, the pull-down or hysteresis on the inputs or on the unused
+  second pins, wires HIGH at the start were held as before (12 of 20 inputs with the pull-down on both). With the pull-up on the inputs (538) or on the unused pins (550)
+  every input reads HIGH at every threshold, also with its wire at 0 V: unusable.
+
+**Not tried:** a start from the flash and a real plug-in, signals of 2.5 V or 1.8 V, any source but the test board, the
+samples in the first milliseconds after the window, and a DLA-16 Plus, for which this was simulated and built only.
 
 ### The trigger
 
@@ -831,6 +895,7 @@ has to be made on purpose.
 | [`rtl/fast_settings.v`](rtl/fast_settings.v) | the settings frames and the status words |
 | [`rtl/fast_outputs.v`](rtl/fast_outputs.v) | the four signal outputs |
 | [`rtl/fast_light.v`](rtl/fast_light.v) | the status light's states |
+| [`rtl/input_release.v`](rtl/input_release.v), [`rtl/pin_release.v`](rtl/pin_release.v), [`constraints/input_release.fdc`](constraints/input_release.fdc) | the input pins LOW once after the start, the window for it, and the pins' settings |
 | [`rtl/word_fifo.v`](rtl/word_fifo.v) | the FIFO from the word clock to the core's, with the count of what it drops |
 | [`rtl/plain_blocks.v`](rtl/plain_blocks.v) | plain blocks from the FIFO's words, into the core |
 | [`rtl/block_fifo.v`](rtl/block_fifo.v) | packed: the FIFO of whole blocks from the word clock to the core's, which says when a whole block fits |
@@ -841,6 +906,7 @@ has to be made on purpose.
 | [`sim/gate_tb.v`](sim/gate_tb.v), [`sim/check_gate.sh`](sim/check_gate.sh) | the check of the gate behind the modes and the trigger, and of copies with a fault |
 | [`sim/outputs_tb.v`](sim/outputs_tb.v), [`sim/check_outputs.sh`](sim/check_outputs.sh) | the check of the outputs behind the settings frames, and of copies with a fault |
 | [`sim/light_tb.v`](sim/light_tb.v), [`sim/check_light.sh`](sim/check_light.sh) | the check of the light behind the settings frames, and of copies with a fault |
+| [`sim/release_tb.v`](sim/release_tb.v), [`sim/input_release_tb.v`](sim/input_release_tb.v), [`sim/check_pin_release.sh`](sim/check_pin_release.sh) | the check of that window with either clock stopped, of the pins as both tops have them, and of copies with a fault |
 | [`fit/outputs_fit_top.v`](fit/outputs_fit_top.v), [`fit/outputs_fit.fdc`](fit/outputs_fit.fdc), [`fit/build_outputs.tcl`](fit/build_outputs.tcl) | the outputs on their pins, for their size and speed; makes no bitstream |
 | [`fit/trigger_fit_top.v`](fit/trigger_fit_top.v), [`fit/trigger_fit.fdc`](fit/trigger_fit.fdc), [`fit/build_trigger.tcl`](fit/build_trigger.tcl) | the trigger between three pins, for its size and speed; makes no bitstream |
 | [`sim/settings_tb.v`](sim/settings_tb.v), [`sim/check_settings.sh`](sim/check_settings.sh) | the check of the settings frames on their own, and of copies with a fault |
@@ -1568,6 +1634,22 @@ from the same day (312, four seeds, +0.914 to +0.989 ns) has 8,131 LUTs and 7,16
 changes when needed cost 102 LUTs and 541 registers over it. Without the levels in the start (309 and
 310, earlier that day) it was 8,136 LUTs and 7,614 registers at +0.950 to +1.165 ns, so naming them costs about
 100 of each and no slack that matters. None of these builds has run on a device.
+
+2027-01-02, **with the release of held inputs** ([above](#inputs-held-high)), and the same builds from `main` at
+9f80368b beside them, four seeds each. **Every seed met timing.** Usage after the mapping:
+
+| Build | Top | Setup slack of the four seeds | Hold, the four seeds | LUTs | FFs | Bitstream (`.bin`) SHA-256 |
+|---|---|---|---|---|---|---|
+| 556 | `fast_needed_top` | +0.842, +0.898, +1.051, **+1.089** ns | +0.118, +0.100, +0.203, +0.194 ns | 8,294 | 7,750 | `527a106a...` |
+| 563 | the same, `main` | +0.823, +0.855, +0.880, **+0.962** ns | +0.171, +0.169, +0.197, +0.194 ns | 8,242 | 7,710 | `3db2679c...` |
+| 557 | `fast_dla16_top` | +1.059, +1.000, +0.975, **+1.078** ns | +0.118, +0.120, +0.123, +0.189 ns | 7,746 | 7,448 | `d6140c11...` |
+| 564 | the same, `main` | +0.865, +0.899, +0.823, **+0.988** ns | +0.190, +0.187, +0.188, +0.185 ns | 7,676 | 7,408 | `12303163...` |
+
+It costs 52 LUTs and 40 registers, 70 and 40 on the DLA-16 Plus. The setup slack is no worse; the hold slack of
+some seeds is up to 0.07 ns smaller and still met. The build's log has the input pins, and no others that were
+not so before, as bidirectional (`GTP_IOBUF`: 84 and 68 with the MCU's and the memory's data lines). Merged with
+the open changes of #497, #498 and #499 it builds too, with the link check of #497 (569 and 570, one seed each,
++0.765 ns both).
 
 ## On the bench
 
