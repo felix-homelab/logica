@@ -211,6 +211,18 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
             Setup { ask_every: Some(7), outputs_in: Some(0), silent: Some(Silent::Slow), ..quick },
             Holds::StaysOn,
         ),
+        // a design that is told to stop (#504) with the same setting
+        (
+            "quick relay, the program killed with no output on",
+            Setup { ask_every: Some(7), silent: Some(Silent::Streaming), ..quick },
+            Holds::Stops,
+        ),
+        (
+            "quick relay, silent before a trigger with no output on",
+            Setup { ask_every: Some(7), silent: Some(Silent::Waiting), ..quick },
+            Holds::GoesOn,
+        ),
+        ("quick relay, a hot reset of the link", Setup { reset: Some(Reset::Hot), ..quick }, Holds::Reset),
         ("quick relay, frame 4,003 damaged", Setup { damaged: Some(4003), ..quick }, Holds::Damaged),
         ("relay on a DLA-16 Plus", Setup { model: DLA16, ..relay }, Holds::ShortPath),
         ("an unknown model", Setup { model: [0x12, 0x34], bursts: 0, ..relay }, Holds::Dark),
