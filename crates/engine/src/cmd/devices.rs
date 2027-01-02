@@ -712,6 +712,7 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         samples,
         begun: false,
         opened: None,
+        stored: false,
         ended: false,
         slice: crate::engine::DECODE_SLICE,
         failed: None,

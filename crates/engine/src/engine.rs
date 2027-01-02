@@ -229,7 +229,9 @@ pub struct Running {
     pub samples: Sample,
     /// Whether the device began, so the capture is in the session.
     pub begun: bool,
-    /// Whether the intake is done and the capture has its store back.
+    /// Whether the capture has its store back: it is done, though the device may not be yet.
+    pub stored: bool,
+    /// Whether the intake is done, and with it the device.
     pub ended: bool,
     /// How many samples its decoders take in next, those that are behind.
     pub slice: Sample,
@@ -928,12 +930,15 @@ impl Engine {
                 self.changed();
             }
             (News::Limit { .. }, _) => {}
-            (News::End(store), c) => {
-                r.ended = true;
-                if let (Some(store), Some(c)) = (store, c) {
+            (News::Captured(store), c) => {
+                r.stored = true;
+                if let Some(c) = c {
                     c.show(*store);
                 }
             }
+            (News::End, _) => r.ended = true,
+            // the capture was done before
+            (News::Lost, _) if r.stored => r.ended = true,
             (News::Lost, c) => {
                 r.ended = true;
                 r.stop.stop();
