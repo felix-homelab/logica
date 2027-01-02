@@ -464,6 +464,19 @@ pub trait Device: Send {
     /// the device switched them off while the computer slept; [`Self::output_state`] says the
     /// result. It never switches an output on.
     fn refresh_outputs(&mut self) {}
+    /// The inputs the analyser holds HIGH whatever is on their wires (issue #449), found by a
+    /// short look that leaves the threshold, the outputs and the settings as they were. A wire
+    /// above the highest threshold reads the same. `None` when the device cannot tell. Not while
+    /// a capture runs.
+    fn held_inputs(&mut self) -> Result<Option<Vec<u32>>, DeviceError> {
+        Ok(None)
+    }
+    /// Loads the FPGA's design anew, which frees held inputs whose wires are off or LOW. Every
+    /// output is off afterwards and stays off; the threshold and settings are as before. Only for
+    /// a device whose [`Self::held_inputs`] says something; not while a capture runs.
+    fn reload_fpga(&mut self) -> Result<(), DeviceError> {
+        Err(DeviceError::new("Logica cannot reload this device's FPGA."))
+    }
     /// Whether the device is not there any more, as after it was unplugged, so that this handle will
     /// never work again; also when it was plugged in again since. Any other failure is no reason. There is no
     /// default: a driver that forgets it would keep a dead handle until Logica is restarted.

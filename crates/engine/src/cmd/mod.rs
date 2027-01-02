@@ -9,6 +9,7 @@ mod edit;
 mod export;
 mod files;
 mod firmware;
+pub(crate) mod held;
 mod session;
 mod waveform;
 
@@ -30,6 +31,7 @@ pub use edit::*;
 pub use export::*;
 pub use files::*;
 pub use firmware::*;
+pub use held::HeldInputs;
 pub use session::*;
 pub use waveform::*;
 
@@ -155,6 +157,8 @@ commands! {
     "device.connect": DeviceRef => DeviceEntry = devices::connect;
     "device.disconnect": DeviceRef => Nothing = devices::disconnect;
     "device.configure": DeviceConfigureIn => Nothing = devices::configure;
+    "device.checkInputs": DeviceRef => HeldInputs = held::check;
+    "device.reload": DeviceRef => HeldInputs = held::reload;
     "output.set": OutputSetIn => Nothing = devices::set_output;
     "capture.start": CaptureStartIn => CaptureStartOut = devices::start;
     "capture.stop": DeviceRef => Nothing = devices::stop;

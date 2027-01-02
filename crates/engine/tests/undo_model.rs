@@ -74,6 +74,8 @@ const MUTATING: &[(&str, Kind)] = &[
     ("device.connect", Kind::Barrier),
     ("device.disconnect", Kind::Barrier),
     ("device.configure", Kind::Barrier),
+    ("device.checkInputs", Kind::Barrier),
+    ("device.reload", Kind::Barrier),
     ("capture.start", Kind::Barrier),
     ("capture.stop", Kind::Barrier),
     ("protocol.addCustom", Kind::Barrier),
@@ -659,7 +661,11 @@ impl Case<'_> {
                 let title = format!("Run {}", self.name());
                 self.model("capture.start", json!({ "device": DEVICE, "title": title, "wait": true }));
             }
-            105 => self.model("capture.stop", json!({ "device": DEVICE })),
+            105 => {
+                let commands = ["capture.stop", "device.checkInputs", "device.reload"];
+                let command = commands[usize::try_from(self.rng.below(3)).unwrap()];
+                self.model(command, json!({ "device": DEVICE }));
+            }
             106 => self.model("device.connect", json!({ "device": DEVICE })),
             107 => self.model("device.disconnect", json!({ "device": DEVICE })),
             108 => {
@@ -1059,6 +1065,8 @@ impl Case<'_> {
         let tries: Vec<(Actor, &str, Value, ErrorCode)> = vec![
             (other(), "device.configure", config.clone(), ErrorCode::Busy),
             (other(), "capture.start", start.clone(), ErrorCode::Busy),
+            (other(), "device.checkInputs", device.clone(), ErrorCode::Busy),
+            (Actor::User, "device.reload", device.clone(), ErrorCode::Busy),
             (other(), "capture.stop", device.clone(), ErrorCode::Busy),
             (other(), "device.connect", device.clone(), ErrorCode::Busy),
             (other(), "device.disconnect", device.clone(), ErrorCode::Busy),

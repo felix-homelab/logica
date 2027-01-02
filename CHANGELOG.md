@@ -7,6 +7,15 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Added
+
+- A FNIRSI DLA with Logica's firmware says which inputs it holds HIGH whatever is on their wires,
+  in the device list and over MCP, where before such an input showed a steady HIGH without a word.
+  Logica looks when connecting, and after a capture where that could have changed. The new commands
+  `device.checkInputs` and `device.reload` (MCP: `device` with `check_inputs` and `reload`) look on
+  request and load the FPGA anew, which frees the inputs whose wires are off or LOW and switches
+  every output off. FNIRSI's firmware is not affected. (#PR)
+
 ### Fixed
 
 - A triggered capture of 32 samples or fewer from a DLA with Logica's firmware holds the sample that

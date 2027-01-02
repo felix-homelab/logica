@@ -168,7 +168,9 @@ Logica
     │   ├── [~] Restarts the FPGA once after plugging in, so that the inputs see a signal that
     │   │       begins later (#449): on one device with a trial image, no silent input in 14
     │   │       of 14 cold plug-ins; the package of 0.1.0 in 10 of 10 (2026-12-30). A wire above
-    │   │       about 2 V while plugging in can still leave its input stuck HIGH (#457)
+    │   │       about 2 V while plugging in can still leave its input stuck HIGH (#457).
+    │   │       Logica names held inputs and reloads the FPGA on request (engine and MCP;
+    │   │       tested without a device)
     │   ├── [~] Says what it knows of the FPGA's design (with one reload of a silent one) and why
     │   │       it is on USB 2, and the device list says it in words (#240): on a device
     │   │       (2026-12-25) for a silent design and for "asked"; the other reasons tested on

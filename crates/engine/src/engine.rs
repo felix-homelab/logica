@@ -183,6 +183,8 @@ pub struct OpenDevice {
     pub outputs: Vec<Output>,
     /// Where output settings go while a capture holds the device.
     pub output_queue: Option<OutputQueue>,
+    /// The inputs the analyser holds HIGH (`cmd::held`); `None` when the device cannot tell.
+    pub held: Option<Vec<u32>>,
 }
 
 /// How long the end of a capture waits for its decoders. Those that need longer go on with every
@@ -1172,6 +1174,8 @@ impl Engine {
             Ok(outcome) => {
                 let failed = r.failed.clone();
                 self.end_live(rest, wait, Some(outcome.samples), outcome.stopped, failed, r.limit.clone());
+                // after the capture is said to be done, as a look takes a moment
+                crate::cmd::held::after_capture(self, &r.capture, &r.devices);
             }
             Err(e) => {
                 let failed = Some(r.failed.clone().unwrap_or(e));

@@ -258,6 +258,17 @@ export const COMMANDS: readonly CommandSpec[] = [
     }
   },
   {
+    "name": "device.checkInputs",
+    "summary": "Look which inputs the analyser holds HIGH whatever is on their wires (about 0.1 s); also done on connecting and after a capture with an input HIGH throughout.",
+    "safety": "capture",
+    "lease": true,
+    "longRunning": false,
+    "undo": {
+      "kind": "never",
+      "reason": "Hardware actions cannot be undone."
+    }
+  },
+  {
     "name": "device.configure",
     "summary": "Set channels, rate, length, mode and threshold; rejected with a reason when impossible.",
     "safety": "capture",
@@ -298,6 +309,17 @@ export const COMMANDS: readonly CommandSpec[] = [
     "longRunning": false,
     "undo": {
       "kind": "query"
+    }
+  },
+  {
+    "name": "device.reload",
+    "summary": "Load the analyser's FPGA design anew (about 3 s) to free held inputs, whose wires have to be off or LOW meanwhile; switches every output off, then looks again.",
+    "safety": "capture",
+    "lease": true,
+    "longRunning": false,
+    "undo": {
+      "kind": "never",
+      "reason": "Hardware actions cannot be undone."
     }
   },
   {

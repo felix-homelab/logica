@@ -1441,6 +1441,8 @@ pub struct OurAnalyser<L: Link + Send> {
     board: Option<ThresholdCaps>,
     /// The threshold's duty and sign of the last start the design took; not known after opening.
     threshold_set: Option<(u16, bool)>,
+    /// The capture that runs is a look for held inputs, at the highest threshold (`held.rs`).
+    looking: bool,
     /// Waits for a new threshold to settle; the tests count what it is asked for.
     pause: fn(Duration),
     /// Where a bench program reads how the stages did.
@@ -1488,6 +1490,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             #[allow(clippy::cast_possible_truncation)]
             nonce: RandomState::new().hash_one(0u8) as u16,
             threshold_set: None,
+            looking: false,
             pause: std::thread::sleep,
             bench: Bench::default(),
         }
@@ -1587,6 +1590,9 @@ impl<L: Link + Send> OurAnalyser<L> {
         let mut setting = self.setting;
         if let Some(level) = level {
             (setting.duty, setting.sign) = (level.duty, level.sign);
+        }
+        if self.looking {
+            (setting.duty, setting.sign) = held::HIGHEST;
         }
         Ok((setting, level))
     }
@@ -2156,6 +2162,14 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
         set
     }
 
+    fn held_inputs(&mut self) -> Result<Option<Vec<u32>>, DeviceError> {
+        self.look()
+    }
+
+    fn reload_fpga(&mut self) -> Result<(), DeviceError> {
+        self.reload()
+    }
+
     fn output_state(&self, index: u32) -> Option<Output> {
         self.outputs.as_ref()?.state(index)
     }
@@ -2188,6 +2202,8 @@ impl<L: Link + Send> Device for OurAnalyser<L> {
         let _ = self.outputs_off();
     }
 }
+
+mod held;
 
 #[cfg(test)]
 mod tests;
