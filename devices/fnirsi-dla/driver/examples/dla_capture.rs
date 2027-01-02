@@ -64,6 +64,7 @@ fn main() -> ExitCode {
                 continuous: false,
             }],
             position_percent: Some(10.0),
+            ..Trigger::default()
         })
     });
     match run(rate, samples, highest, trigger) {

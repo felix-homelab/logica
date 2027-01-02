@@ -911,6 +911,7 @@ impl VirtualDriver for ReplayDriver {
             threshold: None,
             outputs: 0,
             trigger_levels: 0,
+            own_trigger: logica_device::OwnTrigger::default(),
         };
         Ok(Box::new(Replay { info: self.info(), caps, signal: self.signal, bytes: self.bytes.clone() }))
     }

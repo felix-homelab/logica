@@ -40,7 +40,10 @@ Capabilities are data, so a client can show valid choices and reject impossible 
 the maximum with 17 or more channels") before touching hardware. Rate limits can apply to one mode
 (the DLA's Buffer and Stream differ), and a device states how many hardware trigger levels it has
 (`triggerLevels`, 0 for none): a configuration with a trigger is refused by a device without one
-instead of being ignored.
+instead of being ignored. A driver also says what its trigger can do besides (`OwnTrigger`: the
+highest count, whether it sees inputs that are not captured, the samples a stream keeps before it),
+and only what is known. A driver that streams needs nothing for a trigger that Logica looks for
+(ADR 0026): it is configured without one, at its longest length, and stopped.
 
 A **Transport** wraps USB: control transfers, and bulk in and out with several outstanding
 requests (ADR 0003). The real implementation is `logica_device::usb`, on nusb 0.2 (ADR 0011: MIT,

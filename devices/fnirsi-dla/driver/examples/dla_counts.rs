@@ -53,6 +53,7 @@ fn main() {
                     continuous: false,
                 }],
                 position_percent: Some(50.0),
+                ..Trigger::default()
             }),
         };
         device.configure(&config).expect("configure");

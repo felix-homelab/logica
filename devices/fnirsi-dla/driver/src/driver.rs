@@ -14,8 +14,8 @@ use logica_core::capture::{ChannelInfo, Note, NoteLevel};
 use logica_core::store::Level;
 use logica_device::{
     Block, BlockSink, Capabilities, CaptureConfig, CaptureMode, ControlRequest, Device, DeviceError,
-    DeviceInfo, Output, OutputQueue, RateLimit, RunOutcome, StopSignal, Transport, TriggerKind, UsbDriver,
-    UsbFilter,
+    DeviceInfo, Output, OutputQueue, OwnTrigger, RateLimit, RunOutcome, StopSignal, Transport, TriggerKind,
+    UsbDriver, UsbFilter,
 };
 
 use super::find;
@@ -292,6 +292,8 @@ fn capabilities(info: &DeviceInfo) -> Capabilities {
         // The 16-channel DLA-16 Plus has the versatile single-level trigger; the 32-channel
         // DLA-32 Plus has the advanced 16-level trigger. `channels` comes from the model.
         trigger_levels: if channels > 16 { TRIGGER_LEVELS } else { 1 },
+        // a stream starts at the trigger; whether it sees inputs that are off is not known
+        own_trigger: OwnTrigger { most_count: u8::MAX, ..OwnTrigger::default() },
     }
 }
 

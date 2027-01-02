@@ -6,14 +6,14 @@
 //! capabilities of [`crate::capture::capabilities`] and today's setup: the first 8, 16 or 32
 //! inputs and a divider of clocks of 100 MHz.
 
-use logica_device::{Capabilities, CaptureMode, DeviceError, RateLimit, TriggerKind};
+use logica_device::{Capabilities, CaptureMode, DeviceError, OwnTrigger, RateLimit, TriggerKind};
 pub use logica_fnirsi_dla_protocol::design::features::TriggerCaps;
 pub use logica_fnirsi_dla_protocol::design::{Memory, Mode, Packs, Report, ReportError};
 use logica_fnirsi_dla_protocol::fpga::{self as fpga_wire, LaneMap};
 use logica_fnirsi_dla_protocol::packed::Width;
 use logica_fnirsi_dla_protocol::settings::{Condition, Level, TriggerTable};
 
-use crate::capture::{MAX_SAMPLES, capabilities, width_for};
+use crate::capture::{KEPT_BEFORE_TRIGGER, MAX_SAMPLES, capabilities, width_for};
 use crate::threshold::Threshold;
 
 /// The rates a person is offered, as far as a design's base rate and divider allow them.
@@ -128,6 +128,12 @@ pub fn capabilities_from(report: &Report, channels: u32) -> Option<Capabilities>
         threshold: Threshold::of_design(report).map(|threshold| threshold.range()),
         trigger_levels: table_trigger(report)
             .map_or_else(|| u32::from(has_trigger(report)), |caps| u32::from(caps.levels)),
+        // a start without the table says how much is kept before its trigger by the position
+        own_trigger: table_trigger(report).map_or_else(OwnTrigger::default, |caps| OwnTrigger {
+            most_count: caps.most_count,
+            any_input: caps.inputs_not_captured,
+            before: KEPT_BEFORE_TRIGGER,
+        }),
         ..capabilities(inputs)
     })
 }

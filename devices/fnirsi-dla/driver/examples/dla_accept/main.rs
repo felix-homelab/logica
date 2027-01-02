@@ -180,6 +180,7 @@ fn run(options: &Options) -> Result<u8, String> {
             continuous: false,
         }],
         position_percent: None,
+        ..Trigger::default()
     });
     let config = CaptureConfig {
         channels: (0..options.channels).collect(),

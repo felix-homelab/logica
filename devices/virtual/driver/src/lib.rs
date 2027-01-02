@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use logica_core::capture::{ChannelInfo, Note, NoteLevel};
 use logica_core::{Level, Sample};
 use logica_device::{
-    Block, BlockSink, Capabilities, CaptureConfig, CaptureMode, Device, DeviceError, DeviceInfo, RunOutcome,
-    StopSignal, VirtualDriver,
+    Block, BlockSink, Capabilities, CaptureConfig, CaptureMode, Device, DeviceError, DeviceInfo, OwnTrigger,
+    RunOutcome, StopSignal, VirtualDriver,
 };
 
 use wire::{Hello, MAX_LINE, Message, PROTOCOL, Request, Start, VERSION};
@@ -182,6 +182,7 @@ impl VlaDevice {
             threshold: None,
             outputs: 0,
             trigger_levels: 0,
+            own_trigger: OwnTrigger::default(),
         };
         VlaDevice { info: info(&address, &hello), address, hello, caps, config: None }
     }

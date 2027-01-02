@@ -57,6 +57,10 @@ export type DataFormat = ("ascii" | "hex" | "decimal" | "binary")
 export type FrameKind = ("data" | "address" | "start" | "repeated-start" | "stop" | "ack" | "nack" | "break" | "reset" | "presence" | "field" | "command" | "sample" | "cycle" | "info")
 export type CaptureMode = ("buffer" | "stream")
 /**
+ * Who looks for a trigger.
+ */
+export type TriggerBy = ("hardware" | "software")
+/**
  * Who sent a command: user, agent:<client name> or cli.
  */
 export type Actor = string
@@ -125,6 +129,10 @@ export type NoteLevel = ("info" | "warning")
  */
 export type SourceKind = ("device" | "file" | "synthetic")
 export type CaptureState = ("capturing" | "complete" | "aborted")
+/**
+ * What a trigger level waits for.
+ */
+export type TriggerStep = "inputs"
 export type Origin = ("built-in" | "custom")
 /**
  * Sent to every attached client (`docs/architecture.md`).
@@ -718,14 +726,28 @@ sampleRateHz: number
 samples: number
 thresholdVolts?: (number | null)
 /**
- * Start on this level condition; capture immediately when absent.
+ * Wait for this trigger; capture immediately when absent.
  */
 trigger?: (Trigger | null)
 }
 /**
- * A hardware trigger: the capture waits until its levels have matched in order.
+ * A trigger: the capture waits until its levels have matched in order. A device gets only those it
+ * is to look for itself.
  */
 export interface Trigger {
+/**
+ * Seconds to keep before the trigger in a Stream capture; 0 when absent. When it is above 0, and
+ * always when Logica looks, `samples` counts from the trigger on. A trigger that comes sooner
+ * starts the capture with what there is. Whole chunks are kept, so it can be a little more.
+ */
+beforeSeconds?: (number | null)
+/**
+ * Who looks for it: the device (`hardware`) or Logica (`software`), which then sees only the
+ * channels that are captured. When absent the device if it has a trigger of its own, else
+ * Logica. `triggerKinds` of a device says what each can do. Logica never switches by itself: what
+ * one cannot do is refused.
+ */
+by?: (TriggerBy | null)
 /**
  * The levels fire in order; each level's conditions must all hold at once.
  */
@@ -2012,6 +2034,7 @@ info: DeviceInfo
  * Its outputs as last set while connected (all off on connect); empty when not connected.
  */
 outputs: Output[]
+triggerKinds?: TriggerKinds
 }
 export interface Capabilities {
 /**
@@ -2114,6 +2137,63 @@ updatable?: boolean
  * device that is ready.
  */
 waiting?: (string | null)
+}
+/**
+ * Who can look for a trigger, the device or Logica, and what each can do.
+ */
+export interface TriggerKinds {
+/**
+ * The device itself: what a trigger has unless `by` says otherwise. Absent when it has no
+ * trigger of its own.
+ */
+hardware?: (HardwareTrigger | null)
+/**
+ * Logica, in what the device streams. Absent when it does not stream.
+ */
+software?: (SoftwareTrigger | null)
+}
+/**
+ * What the device's own trigger can do.
+ */
+export interface HardwareTrigger {
+/**
+ * Whether it also sees inputs that the capture does not record. False when that is not known.
+ */
+anyInput: boolean
+/**
+ * The most levels, which fire in order.
+ */
+levels: number
+/**
+ * How many samples a stream keeps from before the trigger, so the most that `beforeSeconds` can
+ * ask for.
+ */
+minBeforeSamples: number
+/**
+ * The highest `count` of a level.
+ */
+mostCount: number
+/**
+ * What a level can wait for. More may be added: leave out the ones you do not know.
+ */
+steps: TriggerStep[]
+}
+/**
+ * What Logica can do when it looks for the trigger: on the inputs that the capture records.
+ */
+export interface SoftwareTrigger {
+/**
+ * The most levels, which fire in order.
+ */
+levels: number
+/**
+ * The highest `count` of a level.
+ */
+mostCount: number
+/**
+ * What a level can wait for. More may be added: leave out the ones you do not know.
+ */
+steps: TriggerStep[]
 }
 export interface DeviceListOut {
 devices: DeviceEntry[]

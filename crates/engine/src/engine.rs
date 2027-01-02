@@ -174,7 +174,8 @@ impl Done {
 /// A device opened by `device.connect`.
 pub struct OpenDevice {
     pub device: Option<Box<dyn Device>>,
-    /// The last configuration.
+    /// The last configuration it took, without a trigger that Logica looks for. Each start gives it
+    /// to the device again.
     pub config: Option<CaptureConfig>,
     /// The outputs as last set (all off when connected; the driver switches them off).
     pub outputs: Vec<Output>,

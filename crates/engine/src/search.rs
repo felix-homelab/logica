@@ -10,8 +10,8 @@ use logica_core::trigger::{Rule, Search, Step};
 
 use crate::gaps::Gaps;
 
-/// A trigger that Logica looks for, and how much of the capture is kept around it. Only tests ask for
-/// one until the API can.
+/// A trigger that Logica looks for, and how much of the capture is kept around it
+/// (`cmd/trigger.rs`).
 #[derive(Clone, Debug)]
 pub(crate) struct Wanted {
     /// On the slots of the capture's store.

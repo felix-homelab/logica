@@ -823,6 +823,7 @@ mod tests {
                 threshold: None,
                 outputs: 0,
                 trigger_levels: 0,
+                own_trigger: logica_device::OwnTrigger::default(),
             },
             rate: 1e6,
             start_s,

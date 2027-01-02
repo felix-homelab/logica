@@ -17,6 +17,7 @@ use crate::engine::{Ctx, Done, Engine, Filling, OpenDevice, Running, err};
 use crate::group::Member;
 use crate::state::CaptureSummary;
 
+use super::trigger::{self, TriggerKinds};
 use super::{Nothing, inv, out};
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -24,6 +25,9 @@ use super::{Nothing, inv, out};
 pub struct DeviceEntry {
     pub info: DeviceInfo,
     pub capabilities: Capabilities,
+    /// Who can look for a trigger, the device or Logica, and what each can do.
+    #[serde(default)]
+    pub trigger_kinds: TriggerKinds,
     pub connected: bool,
     /// Who holds the lease, if anyone.
     pub holder: Option<Actor>,
@@ -97,6 +101,7 @@ fn entries_of(e: &Engine) -> Vec<DeviceEntry> {
         .map(|(_, info, caps)| DeviceEntry {
             info: info.clone(),
             capabilities: caps.clone(),
+            trigger_kinds: TriggerKinds::of(caps),
             connected: e.devices.contains_key(&info.id),
             holder: e.leases.get(&info.id).cloned(),
             capturing: e.running.iter().any(|r| r.devices.contains(&info.id)),
@@ -386,8 +391,11 @@ pub(crate) fn configure(e: &mut Engine, ctx: &Ctx, i: DeviceConfigureIn) -> Resu
     }
     let d = connected_device(e, &i.device)?;
     let dev = d.device.as_mut().ok_or_else(|| err(ErrorCode::Busy, "The device is busy."))?;
-    dev.configure(&i.config).map_err(|x| err(ErrorCode::InvalidInput, x.0))?;
-    d.config = Some(i.config.clone());
+    let plan = trigger::plan(dev.capabilities(), &i.config)?;
+    if let Err(why) = dev.configure(&plan.config) {
+        return Err(trigger::refused(&mut **dev, &i.config, why.0));
+    }
+    (d.config, d.wanted) = (Some(plan.config), plan.wanted);
     let rate = logica_protocols::format::rate(i.config.sample_rate_hz);
     Ok(Done::never(
         out(&Nothing {}),
@@ -579,6 +587,7 @@ fn check(e: &mut Engine, ctx: &Ctx, i: &CaptureStartIn) -> Result<Vec<String>, C
     if let Some(k) = &i.keep {
         k.check()?;
     }
+    trigger::check_start(e, &ids, i.keep.is_some())?;
     Ok(ids)
 }
 
@@ -588,6 +597,17 @@ fn launch(e: &mut Engine, i: &CaptureStartIn, ids: Vec<String>) -> Result<Runnin
     // length to show a fraction of until it fired
     let wanted = e.devices.get(&i.device).and_then(|d| d.wanted.clone());
     let ring = i.keep.is_some() || wanted.is_some();
+    // no device ends that capture, whatever length it was configured for; and a device may have
+    // another configuration than the one that counts, from such a capture or a refusal
+    for id in &ids {
+        if let Some(d) = e.devices.get_mut(id)
+            && let (Some(dev), Some(config)) = (&mut d.device, &d.config)
+        {
+            let longest = trigger::until_stopped(dev.capabilities(), config);
+            let config = if wanted.is_some() { &longest } else { config };
+            dev.configure(config).map_err(|x| err(ErrorCode::InvalidInput, x.0))?;
+        }
+    }
     let samples = ids.iter().filter_map(|id| Some(e.devices.get(id)?.config.as_ref()?.samples)).min();
     let samples = samples.filter(|_| wanted.is_none()).unwrap_or(0);
     let mut devs = Vec::new();

@@ -148,6 +148,7 @@ fn checks(channels: u32, trigger_levels: u32) -> Vec<Check> {
                 },
             ],
             position_percent: Some(30.0),
+            ..Trigger::default()
         });
         all.push(("Buffer, trigger on CH1 rising then CH0 falling, at 30 %", triggered));
     } else {
@@ -159,6 +160,7 @@ fn checks(channels: u32, trigger_levels: u32) -> Vec<Check> {
                 continuous: false,
             }],
             position_percent: Some(30.0),
+            ..Trigger::default()
         });
         all.push(("Buffer, trigger on CH0 falling at 30 %", triggered));
     }
@@ -170,6 +172,7 @@ fn checks(channels: u32, trigger_levels: u32) -> Vec<Check> {
             continuous: false,
         }],
         position_percent: None,
+        ..Trigger::default()
     });
     all.push(("Stream, trigger on CH3 rising (not captured)", stream_triggered));
     all.into_iter().map(|(name, config)| Check { name: name.to_string(), config }).collect()

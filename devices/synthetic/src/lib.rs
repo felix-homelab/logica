@@ -6,8 +6,8 @@
 use logica_core::capture::ChannelInfo;
 use logica_core::{Level, Sample};
 use logica_device::{
-    Block, BlockSink, Capabilities, CaptureConfig, CaptureMode, Device, DeviceError, DeviceInfo, RunOutcome,
-    StopSignal, VirtualDriver,
+    Block, BlockSink, Capabilities, CaptureConfig, CaptureMode, Device, DeviceError, DeviceInfo, OwnTrigger,
+    RunOutcome, StopSignal, VirtualDriver,
 };
 use logica_protocols::examples::EXAMPLES;
 use logica_protocols::synth::*;
@@ -162,6 +162,7 @@ impl SyntheticDevice {
             threshold: None,
             outputs: 0,
             trigger_levels: 0,
+            own_trigger: OwnTrigger::default(),
         };
         SyntheticDevice { info: info(&program), program, caps, config: None }
     }

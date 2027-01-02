@@ -18,7 +18,7 @@ use logica_core::capture::{ChannelInfo, Note, NoteLevel};
 use logica_core::store::Level;
 use logica_device::{
     Block, BlockSink, Capabilities, CaptureConfig, CaptureMode, Device, DeviceError, DeviceInfo, Output,
-    OutputQueue, RateLimit, RunOutcome, StopSignal, Trigger, TriggerKind,
+    OutputQueue, OwnTrigger, RateLimit, RunOutcome, StopSignal, Trigger, TriggerKind,
 };
 
 pub mod flow;
@@ -105,6 +105,7 @@ pub fn capabilities(channels: u32) -> Capabilities {
         threshold: None,
         outputs: 0,
         trigger_levels: 1,
+        own_trigger: OwnTrigger::default(),
     }
 }
 
@@ -2070,7 +2071,7 @@ fn lost_while_held_up(held: Duration, link: Option<&FirmwareError>) -> DeviceErr
 }
 
 /// The samples before the trigger's that a capture keeps of those the design sends.
-const KEPT_BEFORE_TRIGGER: u64 = 32;
+pub(crate) const KEPT_BEFORE_TRIGGER: u64 = 32;
 
 /// What the person is told of a trigger that did not fire, with how far it got when the design
 /// said.
