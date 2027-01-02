@@ -746,15 +746,19 @@ The table is the settings frame's (above).
   looks at. So a level with no condition is true once, and with a count above 1 never completes.
   The stock analyser's count was measured with edges only; for levels this is our choice.
 - **What a capture that waits sends** (a start with word 11 bit 0): nothing until the trigger fires;
-  then block 0 with the samples before the trigger's, 250 words of them (tag 9 says how many), and
+  then block 0 with the samples before the trigger's, 250 words of them (tag 9 says how many; fewer
+  as below), and
   block 1, which begins with the trigger's sample and has flag bit 5. Index 0 is so the first of the
   samples before, not the first after the start. A stop before it fires gives an empty last block
   alone.
 - **The order**: the table, then the start, then the start's first credit. A table that comes while a
   capture runs is refused and counted. The table in force stays for the next captures.
-- It looks from a given sample on. The design is to look once it holds the block that comes
-  before the trigger's, so from 250 times the samples in a word; an edge at that sample compares
-  with the one before.
+- It looks from a given sample on; an edge at that sample compares with the one before. The design
+  looks from 32 samples before it holds 250 words, so from the first of the 32 samples the driver
+  keeps before the trigger's (#491). Firing there, block 0 holds the words from the capture's first
+  on, fewer than 250, and block 1 still begins with the trigger's sample; index 0 is then the
+  capture's sample (trigger's number modulo the samples in a word). Designs up to the DLA firmware
+  0.1.1 look from 250 times the samples in a word.
 
 ### The vectors
 

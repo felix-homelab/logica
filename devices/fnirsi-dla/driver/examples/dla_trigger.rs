@@ -103,9 +103,24 @@ fn window(channels: usize, rate_hz: u64) -> (u64, u64) {
     (before * word, word)
 }
 
-/// The sample `table` fires on in the pattern, looking from where the design begins to.
+/// The sample `table` fires on in the pattern, looking from where the design begins to: the first
+/// of the samples kept before the window's end (designs after the DLA firmware 0.1.1).
 fn fires_at(levels: &[TriggerLevel], from: u64) -> Option<u64> {
+    let from = from.saturating_sub(KEPT_BEFORE);
     Reference::find(&table(levels), from, (0..FIRES_WITHIN).map(stream_pattern)).ok().flatten()
+}
+
+/// The pattern's sample that a capture of `samples` begins with when its trigger fires on sample
+/// `at`, and where in the capture the mark is. `from` and `word` are what [`window`] says.
+///
+/// From the window's end on, up to [`KEPT_BEFORE`] samples come before the trigger's. Before it
+/// the capture has fewer words: it begins at the trigger's place in a word, and the mark is that
+/// much sooner. In a very short capture that beginning can lie behind the trigger's sample; the
+/// driver then begins with the trigger's sample (#510), so that it is never missing.
+fn begins(at: u64, from: u64, word: u64, samples: u64) -> (u64, u64) {
+    let kept = KEPT_BEFORE.min(samples - 1);
+    let first = if at < from { (from - kept + at % word).min(at) } else { at - kept };
+    (first, at - first)
 }
 
 const KINDS: [TriggerKind; 5] =
@@ -206,7 +221,8 @@ fn capture(
     stop_after: Option<Duration>,
 ) -> Result<(), String> {
     let trigger = (!levels.is_empty()).then(|| Trigger { levels: levels.to_vec(), position_percent: None });
-    let fires = trigger.as_ref().and_then(|_| fires_at(levels, window(channels.len(), rate_hz).0));
+    let (from, word) = window(channels.len(), rate_hz);
+    let fires = trigger.as_ref().and_then(|_| fires_at(levels, from));
     #[allow(clippy::cast_precision_loss)]
     let config = CaptureConfig {
         channels: channels.to_vec(),
@@ -238,9 +254,11 @@ fn capture(
             Err(format!("{} samples, trigger at {:?}, notes {notes:?}", outcome.samples, sink.trigger))
         };
     }
-    let kept = if levels.is_empty() { 0 } else { KEPT_BEFORE.min(samples - 1) };
-    let first = fires.map_or(0, |at| at - kept);
-    let place = (!levels.is_empty()).then_some(kept);
+    let (first, place) = match fires {
+        Some(at) => begins(at, from, word, samples),
+        None => (0, 0),
+    };
+    let place = (!levels.is_empty()).then_some(place);
     let wrong = if sink.initial.len() == channels.len() {
         first_wrong(&sink, channels, first, samples)
     } else {
@@ -429,6 +447,29 @@ mod tests {
         assert_eq!(first_wrong(&sink, &[5], 1_000, 74), None, "the only lane, whatever its input");
         assert_eq!(window(1, 1_000_000_000), (8_000, 32));
         assert_eq!(window(32, 50_000_000), (250, 1));
+    }
+
+    #[test]
+    fn a_short_capture_with_an_early_trigger_begins_with_its_sample() {
+        // one channel at 1 GS/s: the window ends at 8,000 and a word holds 32 samples
+        let one = |at, samples| begins(at, 8_000, 32, samples);
+        // captures seen on a DLA-32 Plus: the beginning would be 7,988, 7,980 and 7,978
+        assert_eq!(one(7_968, 13), (7_968, 0));
+        assert_eq!(one(7_976, 29), (7_976, 0));
+        assert_eq!(one(7_976, 31), (7_976, 0));
+        assert_eq!(one(7_999, 1), (7_999, 0), "nothing before the trigger");
+        // long enough: the beginning is not behind the trigger's sample
+        assert_eq!(one(7_976, 33), (7_976, 0));
+        assert_eq!(one(7_999, 20), (7_999, 0));
+        // from the window's end on the samples before the trigger are there
+        assert_eq!(one(8_000, 13), (7_988, 12));
+        assert_eq!(one(8_000, 1_000), (7_968, 32));
+        // 32 channels: a word holds one sample
+        let all = |at, samples| begins(at, 250, 1, samples);
+        assert_eq!(all(240, 5), (240, 0));
+        assert_eq!(all(248, 5), (246, 2));
+        assert_eq!(all(240, 1_000), (218, 22));
+        assert_eq!(all(250, 1_000), (218, 32));
     }
 
     #[test]
