@@ -48,7 +48,9 @@ compile -top_module fast_needed_top
 synthesize -ads
 dev_map
 pnr
-report_timing
+# With the setup, hold and clock-to-out of every port (README.md, "The link's timing").
+report_timing -report_io_datasheet
+source "$here/check_link.tcl"
 # The timing report, its paths with their slack, under a name the build server keeps (.rpt).
 foreach f [glob -nocomplain report_timing/*.rtr] { file copy -force $f "$f.rpt" }
 gen_netlist

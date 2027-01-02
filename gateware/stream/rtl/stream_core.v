@@ -205,8 +205,8 @@ module stream_core #(
     // The places the receiver counts: with FRAMES those of the longest frame the top takes.
     localparam PLACE_BITS = FRAMES != 0 ? 7 : KEEP_BITS;
     wire link_clk = MCU_CLOCK != 0 ? from_mcu[0] : clk_50m;
-    wire mcu_request = from_mcu[1];
-    wire mcu_valid = from_mcu[2];
+    wire request_pin = from_mcu[1];
+    wire valid_pin = from_mcu[2];
     wire mcu_ready = from_mcu[3];
     wire credit_pin = from_mcu[4];
 
@@ -664,6 +664,18 @@ module stream_core #(
     wire        start = link_free && !start_report && full_there[empty_next] && !restarting;
     wire        start_any = start || start_report;
 
+    // The MCU changes its request, valid and data where its clock falls. They are taken where it
+    // falls, in registers at the pins, and handed to the logic where it rises, half a period
+    // later. The delay of the clock inside the design puts the taking about half a period after
+    // the change at the pins (gateware/fast/README.md, "The link's timing").
+    reg [33:0] mcu_taken = 34'd0;
+    reg [33:0] mcu_held = 34'd0;
+    always @(negedge link_clk) mcu_taken <= {request_pin, valid_pin, data_in};
+    always @(posedge link_clk) mcu_held <= mcu_taken;
+    wire        mcu_request = mcu_held[33];
+    wire        mcu_valid = mcu_held[32];
+    wire [31:0] mcu_word = mcu_held[31:0];
+
     hspi_receiver #(
         .KEEP_BITS(PLACE_BITS)
     ) receiver (
@@ -672,7 +684,7 @@ module stream_core #(
         .busy(rx_busy),
         .mcu_request(SETTINGS != 0 && mcu_request),
         .mcu_valid(mcu_valid),
-        .mcu_data(data_in),
+        .mcu_data(mcu_word),
         .ready(rx_ready),
         .put(rx_put),
         .put_at(rx_put_at),

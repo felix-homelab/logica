@@ -471,6 +471,9 @@ Logica
     │   │   │   ├── [x] stream: the packer's blocks as frames, from a test pattern at up to
     │   │   │   │       100 MS/s, the link at 120 MHz; on a device every sample checked by
     │   │   │   │       the host's decoder, drops reported (2026-12-18, gateware/stream)
+    │   │   │   ├── [~] Timing of the link constrained and checked in the release builds
+    │   │   │   │       (2027-01-01, #489), with assumed figures for the MCU; ran on a DLA-32
+    │   │   │   │       Plus. Open: drive and slew chosen with an oscilloscope
     │   │   │   └── [x] Taking settings from the MCU
     │   │   │       ├── [x] hear: receives the MCU's frames, CRC checked, and echoes them;
     │   │   │       │       on a device every frame of 1 to 256 words came back right
