@@ -11,6 +11,10 @@ The firmware supports both models. It has run on one DLA-32 Plus and, as a trial
 
 ### Fixed
 
+- A trigger on a busy signal no longer shows an earlier match of its condition before the trigger
+  mark. A trigger right after the capture starts now has fewer than 32 samples before it. On one
+  DLA-32 Plus, with the design loaded from the bench, none of 4,471 captures of a signal that never
+  rests showed one. (#498)
 - A frame of samples that arrives while the MCU sends a setting can no longer make the FPGA read
   that setting as a start or a stop. It was never seen on a device. (#492)
 
