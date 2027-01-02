@@ -118,6 +118,8 @@ struct Rec {
     notes: Vec<String>,
 }
 
+impl logica_engine::group::JoinedSink for Rec {}
+
 impl BlockSink for Rec {
     fn begin(&mut self, channels: &[ChannelInfo], initial: &[Level], _: f64) -> Result<(), DeviceError> {
         self.initial = initial.to_vec();
