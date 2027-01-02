@@ -7,7 +7,7 @@
   "suite": "PDS_2024.2-SP2",
   "seeds": 4,
   "bitstream": { "name": "fast_needed_top.bin", "bytes": 763724 },
-  "clocks": { "clk_50m": 20, "logic_clk": 10, "word_clk": 8, "mcu_clk": 8.333 },
+  "clocks": { "clk_50m": 20, "logic_clk": 10, "word_clk": 8, "mcu_clk": 8.333, "own_clk": 50 },
   "usage_percent": { "LUT": 70 },
   "criticals": [
     {
