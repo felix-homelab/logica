@@ -27,7 +27,9 @@ the ones before it.
 
 Flags: bits 1:0 the channels of a sample (0: 8, 1: 16, 2: 32, 3: 4); bit 2 the samples are
 runs; bit 3 this is the capture's last block; bit 4 the analyser dropped samples before this
-block; bit 5 the block's first sample is the one the trigger fired on. The other bits are 0.
+block; bit 5 the block's first sample is the one the trigger fired on; bit 6 the samples are changes
+([Blocks of changes](#blocks-of-changes)). Bits 2 and 6 together are no samples but
+[the block about the capture](#the-block-about-the-capture). Bit 7 is 0.
 Words that are not used are 0.
 
 Code 3, four channels, was added to version 1 (2026-12-19, issue #208) for the modes of up to
@@ -247,6 +249,74 @@ values 4 to 7, or 0 after a gap; value 1 or 2 with no change to repeat; a mask o
 groups; a group that is named and has not changed. What lies past the words used is not looked at,
 as in the other blocks.
 
+## What is held before the trigger
+
+**No design does this yet, and Logica does not ask for it** (2027-01-02, issue #509,
+[ADR 0028](../../../docs/adr/0028-samples-held-before-the-analysers-trigger.md)). The section fixes what
+the gateware is built to. The reference is `packed::Ring`, and for the start's words `settings::Keep`.
+
+A start can ask the design to keep a chosen time from before its trigger (words 12 and 13, "Settings
+frames"), when the design says that it can (tag 17). Then no block goes to the computer while the capture
+waits. All of them go into the analyser's memory, where the newest stay:
+
+- **By room:** at most word 12's blocks are held. One more, and the oldest is dropped.
+- **By time:** every word 13 words of samples the design **notes** the number of the block that is being
+  written. The start is a note too, of block 0. With each note it drops every block before the one noted
+  16 notes earlier. A block before a note was whole when the note was taken, so all its samples are older.
+  So 16 times word 13 are always there if the room allows it, and at most one time more and what the
+  oldest block holds from before its note.
+- Words that were left out because the memory was full count as words of samples here.
+- The trigger looks from the first sample on. The design drops nothing more once it fires.
+
+When the trigger fires, or a stop comes before it, the design sends the block about the capture, then the
+blocks held, the oldest first, and after a trigger everything that follows, as any stream. No block
+begins with the trigger's sample, and flag bit 5 is not used. A last block ends the capture as ever.
+
+Logica asks for 1,024 words more than the person wants, because the design hears of the trigger a little
+late and may drop a block more until then: word 13 is (words of samples in the time + 1,024) / 16, rounded
+up.
+
+### The block about the capture
+
+Sent only when the start asked for samples to be kept. It holds no samples, **it is not in the row of
+the blocks' numbers**, and it can come between any two blocks, also after the last one.
+
+| Word | Content |
+|---|---|
+| 0 | as every block's, with flag bits 2 and 6 **both** set and the others 0: `0x4C500144` |
+| 1 | its own count, from 0 with every start |
+| 2, 3 | the sample times since the start, 64 bits, low word first |
+| 4 | bits 1:0 the state: 1 waits, 2 fired, 3 stopped before it fired; bits 12:8 the trigger's levels that are complete (0 to 16); bits 23:16 the matches the level it waits at still needs |
+| 5 | bits 15:0 the start's nonce; bits 20:16 how much of the time asked for is held, in sixteenths, rounded down (0 to 16; 0 when word 13 is 0) |
+| 6 | the whole blocks held |
+| 7 | the number of the first block of samples that follows, or that would follow now |
+| 8, 9 | when it fired: the trigger's sample, counted in sample times since the start, 64 bits, low word first |
+| 254 | 6, the words used from word 4 on |
+| 255 | the checksum, as every block's |
+
+- The sixteenths are those of the notes: n of them are there when the block noted n notes before the last
+  one is held or still being written.
+- **Sample times, not a block's samples:** in a folded capture a block's index counts samples of 2 or 4
+  sample times (below).
+- The trigger says the low 16 bits of its sample's number a little after the sample. The design puts the
+  upper bits of its own 64-bit count in front, one less when the low bits are above the count's
+  (`packed::trigger_sample`).
+- **When it goes out:** whenever nothing else has gone to the computer for 2^17 clocks of 100 MHz
+  (1.31 ms), and four times at once when the trigger fires or a stop comes. The firmware sends bursts of
+  four blocks, and the blocks after the last one push that one out.
+
+An example: start `0xA55A` fired at sample 6,604,701,987. The trigger had 3 levels, all the time is there,
+and 393,216 blocks are held from block 2,147,483,649 on. It is the start's sixth such block, made when
+6,604,705,263 sample times had passed.
+`4C500144 00000005 89ABCDEF 00000001 00000302 0010A55A 00060000 80000001 89ABC123 00000001`, zeros up to
+word 253, `00000006` and the checksum `2C274047`.
+
+**The reader** (`packed::About`, `Reader::reading_about`) takes it only when it is told the nonce of a
+start that asked for it. It refuses one of another start, one with any other flag, with fewer than 6 or
+more than 250 words used, with state 0, or with more than 16 levels or sixteenths, and says why. The bits
+without a meaning above, and words 10 to 253, are for a later design and not looked at. The golden words
+are in `protocol/tests/golden/held.hex`.
+
 ## Older and newer readers
 
 Nothing here changes version 1 for what is already sent: a block of 8, 16 or 32 channels is
@@ -262,6 +332,15 @@ what it was, and a reader from before code 3 reads every one of them.
   so it cannot be read. Update Logica to the version that matches the capture design in the
   analyser." (`PackedError::Unknown`). A block of another width than the capture asked for says
   how many channels it has.
+- **The block about the capture** (bits 2 and 6) is refused by every reader that was not told of it: as
+  a flag it does not know (`0x40`), or, where blocks of changes are read, because "it says that it holds
+  runs and changes at once". It is counted as one refused block, and nothing else changes. No such reader
+  asks for one.
+- **Tag 17 and words 12 and 13** change nothing for a version from before them. The report of
+  `held.hex`, with its status, was read by Logica 0.4.0 and 0.5.0 and by the firmware's readers of 0.1.0
+  and 0.1.1, built from their tags (2027-01-02, on the computer): each reads the same as from a report
+  without the field. Such a Logica sends 12 words, and a design that gets no words 12 and 13 keeps 250
+  words as before.
 - **A block of a later version** has another version number in bits 15:8 and is not found by
   the reader at all: it is skipped as bytes that are not a block, counted, and the capture ends
   with the reader's limits. That is unchanged; a version change is for what could not be read
@@ -357,6 +436,7 @@ with words that say what is wrong.
 
 | 15 | (#250) the blocks it sends besides plain ones and runs, a word of flags: bit 0 blocks of changes, bit 1 only when needed, by levels a start can name | |
 | 16 | (#454) the analyser the design is made for: one word, the model byte in bits 7:0, `0xFA` DLA-32 Plus, `0xFC` DLA-16 Plus | |
+| 17 | (#509) the ring for the time before the trigger: one word, in bits 11:0 the most it may hold in units of 256 blocks, 1 to 4,095. Left out while the memory is not calibrated | |
 
 - A width's top rate is the base rate over its least divide: for the fast design 4 lanes at
   divide 1 (1 GS/s), 8 at 2 (500 MS/s), 16 at 4 (250 MS/s), 32 at 8 (125 MS/s). Every rate
@@ -394,6 +474,11 @@ with words that say what is wrong.
   model of the analyser, takes the supply away from a design for the other one and says so in its
   description; Logica compares the two as well, for firmware from before. A reader that does not know
   the tag skips it, so the interface number stays. On the computer only; no build has it yet.
+- **Tag 17 (ring)**, one word, added 2027-01-02 (#509): the design can hold blocks from before the
+  trigger ("What is held before the trigger"), and a start may have words 12 and 13. Bits 31:12 are for
+  the Buffer mode (#471) and not looked at. A design leaves the field out while its memory is not
+  calibrated, and a reader does not believe it from one that reports an uncalibrated memory
+  (`Report::ring`). No design has it yet.
 - **Tag 15 (blocks)**, added 2026-12-24 (#250): with bit 0 set the host reads blocks of changes
   ("Blocks of changes"). Without the field, or with other bits only, it refuses them. It is a field
   of its own and not a new settings version (tag 12), because the settings frames are the same: our
@@ -584,7 +669,7 @@ else changes nothing.
 
 | Free bits | Frame | Words |
 |---|---|---|
-| 1 | start | words 0 to 9 as before; word 10: the lanes in use, bit i for lane i of the map, or for channel i when folded (0: all; bits past the width mean nothing); the design sends the others as 0; word 11: bit 0 wait for the trigger table, 31:16 the nonce. A start this long carries a lane map in words 6 to 8, which below 32 lanes must name the inputs |
+| 1 | start | words 0 to 9 as before; word 10: the lanes in use, bit i for lane i of the map, or for channel i when folded (0: all; bits past the width mean nothing); the design sends the others as 0; word 11: bit 0 wait for the trigger table, 31:16 the nonce; words 12 and 13 (#509), only to a design with tag 17 and only with bit 0 of word 11: word 12 bits 11:0 the most blocks to hold in units of 256 (0: none, as without the words; the other bits 0), word 13 the words of samples between two notes (0: by room only). A start this long carries a lane map in words 6 to 8, which below 32 lanes must name the inputs |
 | 4 | trigger table | word 0: levels (1 to 16) in 12:8; words 1 to 4: the 16 counts, a byte each (1 to 255 for the levels there are); then 4 words a level, 4 bits an input, input 0 lowest: low 0, high 1, off 2, rising 3, falling 4, either edge 5 |
 | 5 | outputs | word 0: the outputs on in 11:8, align in 12; then for each of the four its period and high time in the design's units. A period of an output that is on is 1 to 2^28 - 1, the high time at most the period |
 | 6 | light | word 0: the state in 11:8: off 0, ready 1, on USB 2 2, fault 3 |
@@ -832,6 +917,12 @@ what it asked for (`packed::StartRule`), and says so when it cannot instead of g
   the trigger's sample (a match sooner is passed over), so the start is the index of the block
   with flag bit 5 less `n`. Blocks that come before the trigger's wait, unplaced, until it
   does. The whole window before it, from its start to the first block that came, is a gap.
+- Blocks held before the trigger (`StartRule::Held`): the first block can have any number, also one past
+  2^31, which a reader that expects block 0 takes for an earlier one. So the block about the capture says
+  the number, and the start is that block's first sample. Dropped samples that this first block speaks of
+  are from before the capture and are no gap. If that block is lost, the start is **unknown** and the
+  blocks missing before the first one that came are counted, but not their samples. If no block about the
+  capture came, no loss before the first block can be told.
 - Block 0 and the trigger's block both lost: the start is **unknown**. A block never holds the
   trigger's sample in its middle, so a block before it never holds more than the `n` samples
   asked for; once the samples that came, with no trigger block among them, are more than `n`,

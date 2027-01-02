@@ -11,6 +11,8 @@
 
 use core::fmt;
 
+mod about;
+pub use about::{ABOUT_WORDS, About, FLAGS_ABOUT, Hold, is_about, trigger_sample};
 mod changes;
 use changes::Changes;
 pub use changes::{ChangesEncoder, FLAG_CHANGES, FULL, MOST_WORDS, PLAIN_FROM, SAVES_LITTLE};
@@ -18,6 +20,8 @@ mod reader;
 pub use reader::{
     Checksum, Frame, Framer, Item, MOST_STRETCHES, MOST_UNREAD_IN_A_ROW, ReadError, Reader, Sequencer,
 };
+mod ring;
+pub use ring::Ring;
 mod words;
 pub use words::{MOST_TOKENS_A_WORD, WordEncoder};
 
@@ -243,9 +247,10 @@ pub const fn holds_runs(block: &Block) -> bool {
     block[0] & FLAG_RUNS != 0
 }
 
-/// Whether a block holds its samples as changes (`changes.rs`).
+/// Whether a block holds its samples as changes (`changes.rs`). One [about the capture](is_about) does
+/// not.
 pub const fn holds_changes(block: &Block) -> bool {
-    block[0] & FLAG_CHANGES != 0
+    block[0] & FLAGS_ABOUT == FLAG_CHANGES
 }
 
 /// The words of a block that holds its samples as they are, `None` for one of runs or changes: what
@@ -744,7 +749,9 @@ pub struct Gap {
     pub at: u64,
     /// How many are missing.
     pub samples: u64,
-    /// Blocks that did not arrive. 0 when the analyser itself dropped the samples.
+    /// Blocks that did not arrive. 0 when the analyser itself dropped the samples. Blocks lost before
+    /// the first one of a capture with [`StartRule::Held`] held samples that nothing counts: `samples`
+    /// is 0 there and `at` the first sample that came.
     pub blocks: u32,
     /// The analyser says it dropped samples here.
     pub dropped: bool,
@@ -779,6 +786,10 @@ pub enum StartRule {
     FromZero,
     /// A trigger, with this many samples asked for before it.
     BeforeTrigger(u64),
+    /// A trigger, with blocks held back until it fires (ADR 0028): the first block can have any number,
+    /// which the block about the capture says ([`Decoder::begins_at`]), and that block says the
+    /// trigger's sample too. The start is the first sample of that block: the oldest that was held.
+    Held,
 }
 
 /// Where the capture's first sample is.
@@ -812,6 +823,8 @@ pub enum PackedError {
     OutOfOrder { expected: u32, found: u32 },
     /// The capture's last block has already been taken.
     Ended,
+    /// A block about the capture is from another start: one from before.
+    OtherStart { expected: u16, found: u16 },
 }
 
 impl fmt::Display for PackedError {
@@ -839,6 +852,10 @@ impl fmt::Display for PackedError {
                 write!(f, "Block {found} of the stream came where block {expected} or a later one was due.")
             }
             Self::Ended => write!(f, "A block came after the capture's last block."),
+            Self::OtherStart { expected, found } => write!(
+                f,
+                "A block about the capture is from start {found} and not from this one, {expected}: it is from an earlier capture."
+            ),
         }
     }
 }
@@ -878,6 +895,8 @@ pub struct Decoder {
     begun: bool,
     ended: bool,
     rule: StartRule,
+    /// With [`StartRule::Held`]: a block about the capture has said the first block's number.
+    told: bool,
     start: Start,
     /// The first sample of the first block taken while the start was pending.
     held_from: Option<u64>,
@@ -901,6 +920,7 @@ impl Decoder {
             begun: false,
             ended: false,
             rule,
+            told: false,
             start: Start::Pending,
             held_from: None,
             reads_changes: false,
@@ -915,6 +935,15 @@ impl Decoder {
     pub const fn reading_changes(mut self, reads: bool) -> Self {
         self.reads_changes = reads;
         self
+    }
+
+    /// The number of the capture's first block, with [`StartRule::Held`]. Once a block has been taken
+    /// it changes nothing: a later block about the capture says what would follow then.
+    pub const fn begins_at(&mut self, number: u32) {
+        if matches!(self.rule, StartRule::Held) && !self.begun {
+            self.sequence = number;
+            self.told = true;
+        }
     }
 
     /// Where the capture begins, as far as the blocks taken say.
@@ -939,6 +968,9 @@ impl Decoder {
         }
         match self.rule {
             StartRule::FromZero => Start::Known(0),
+            // the oldest block held, if it is the one that came first
+            StartRule::Held if self.told && sequence == self.sequence => Start::Known(first),
+            StartRule::Held => Start::Unknown,
             StartRule::BeforeTrigger(before) => {
                 if trigger {
                     return Start::Known(first.saturating_sub(before));
@@ -1056,7 +1088,9 @@ impl Decoder {
         let payload = &block[PAYLOAD..PAYLOAD + used];
 
         let sequence = block[SEQUENCE];
-        let lost = sequence.wrapping_sub(self.sequence);
+        // the first of blocks that were held back can have any number, also one past 2^31
+        let held_first = self.rule == StartRule::Held && !self.begun;
+        let lost = if held_first && !self.told { 0 } else { sequence.wrapping_sub(self.sequence) };
         if lost > u32::MAX / 2 {
             return Err(PackedError::OutOfOrder { expected: self.sequence, found: sequence });
         }
@@ -1110,6 +1144,13 @@ impl Decoder {
         });
         // with no start known the blocks before the first one cannot be placed: no gap
         let gap = if self.begun || matches!(start, Start::Known(_)) { gap } else { None };
+        // what was dropped before the first block held is from before the capture; a block lost there
+        // is from it, and nothing says what it held
+        let gap = if held_first {
+            (lost != 0).then_some(Gap { at: first, samples: 0, blocks: lost, dropped })
+        } else {
+            gap
+        };
 
         let mut index = first;
         if runs {

@@ -632,6 +632,7 @@ fn read(reader: &mut Reader, pieces: &[&[u8]]) -> (Read, Result<(), ReadError>) 
             Item::Block(taken) => found.taken.push(taken),
             Item::Refused(error) => found.refused.push(error),
             Item::Skipped { bytes } => found.skipped.push(bytes),
+            Item::About(about) => panic!("nothing asked for {about:?}"),
         });
         if result.is_err() {
             break;

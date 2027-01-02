@@ -525,6 +525,7 @@ fn features() -> Features {
         takes_levels: false,
         interface: None,
         model: None,
+        ring: None,
     }
 }
 
@@ -588,6 +589,36 @@ fn a_test_design_says_that_it_sends_blocks_of_changes_and_no_other_does() {
     for extra in [vec![tag], vec![tag | 1, 1, tag | 1, 1]] {
         assert!(matches!(with(&extra), Err(ReportError::Malformed(_))), "{extra:x?}");
     }
+}
+
+#[test]
+fn the_ring_reads_back_and_is_believed_only_with_a_calibrated_memory() {
+    for report in [super::fast_needed(true, true), super::fast_dla16(false, true)] {
+        assert_eq!(report.ring(), None, "no design has it yet");
+        let words = report.encode().unwrap();
+        let mut told = report.clone();
+        told.features.ring = Some(RingCaps { most_units: 1_536 });
+        let more = told.encode().unwrap();
+        assert_eq!(more.len(), words.len() + 2, "one word in a field of its own");
+        assert!(more.len() + 6 <= MOST_WORDS, "with the status it goes into a frame");
+        assert_eq!(Report::decode(&more), Ok(told.clone()));
+        assert_eq!(told.ring().unwrap().most_blocks(), 393_216, "three quarters of 512 MiB");
+        for memory in [None, Some(Memory { present: true, calibrated: false, mebibytes: 512 })] {
+            assert_eq!(Report { memory, ..told.clone() }.ring(), None, "{memory:?}");
+        }
+    }
+    let base = plain(&fast());
+    let fields = &base[2..base.len() - 1];
+    let with = |extra: &[u32]| Report::decode(&seal(&[fields, extra].concat()));
+    let tag = u32::from(TAG_RING) << 16;
+    // a longer body and the bits above the count are a later design's
+    assert_eq!(with(&[tag | 2, 0xFFFF_F001, 9]).unwrap().ring(), Some(RingCaps { most_units: 1 }));
+    for extra in [vec![tag], vec![tag | 1, 0], vec![tag | 1, 1 << 12], vec![tag | 1, 1, tag | 1, 1]] {
+        assert!(matches!(with(&extra), Err(ReportError::Malformed(_))), "{extra:x?}");
+    }
+    let mut much = super::fast_needed(false, true);
+    much.features.ring = Some(RingCaps { most_units: 4_096 });
+    assert!(much.encode().is_err(), "more than the field holds");
 }
 
 #[test]

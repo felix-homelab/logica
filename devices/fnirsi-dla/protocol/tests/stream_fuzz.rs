@@ -27,6 +27,9 @@ use logica_fnirsi_dla_protocol::packed::{
 /// Blocks of changes, which only a reader that is told of them takes.
 #[path = "stream_fuzz/changes.rs"]
 mod changes;
+/// What is held before the trigger, and the block about the capture.
+#[path = "stream_fuzz/held.rs"]
+mod held;
 
 // ------------------------------------------------------------------ PRNG and the run loop
 
@@ -812,6 +815,7 @@ fn read_in_pieces(
             Item::Block(t) => taken.push(t),
             Item::Refused(e) => refused.push(e),
             Item::Run(_) | Item::Skipped { .. } => {}
+            Item::About(about) => panic!("nothing asked for {about:?}"),
         });
         at = end;
     }

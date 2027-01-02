@@ -1404,6 +1404,8 @@ impl Intake {
                 }
                 Item::Skipped { bytes } => feeder.skipped(bytes),
                 Item::Refused(error) => feeder.refused(&error),
+                // no start asks for them yet (#509)
+                Item::About(_) => {}
             }
         });
         if let Some(error) = failed {

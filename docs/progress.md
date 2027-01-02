@@ -287,7 +287,9 @@ Logica
     │       │       Buffer mode
     │       ├── [ ] A chosen time kept before the trigger, in the analyser's memory (#509) or by
     │       │       Logica (#508), with repeated triggering as an option; the search of Logica's
-    │       │       trigger runs in the engine's intake, and no command asks for it yet
+    │       │       trigger runs in the engine's intake, and no command asks for it yet. Of the
+    │       │       analyser's way the format and its reference are there (ADR 0028); no design and
+    │       │       no capture uses them yet
     │       ├── [ ] Buffer mode: the analyser's memory (#471), after #509, with packing at the
     │       │       three fastest rates from its first version
     │       └── [ ] Released doubled rates, for both models at once (#513), after the FPGA's

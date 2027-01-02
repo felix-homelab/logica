@@ -6,8 +6,8 @@
 use core::fmt;
 
 use super::{
-    Ahead, BLOCK_BYTES, Decoder, MAGIC, PackedError, Run, StartRule, Taken, VERSION, Width, block_from_bytes,
-    crc32_of,
+    About, Ahead, BLOCK_BYTES, Decoder, Hold, MAGIC, PackedError, Run, StartRule, Taken, VERSION, Width,
+    block_from_bytes, crc32_of, is_about,
 };
 
 /// The most bytes in a row that may be unreadable (skipped, or in blocks that were refused)
@@ -24,6 +24,8 @@ pub enum Item {
     Run(Run),
     /// A block that was taken.
     Block(Taken),
+    /// A block about the capture, for a reader that was told of them ([`Reader::reading_about`]).
+    About(About),
     /// A block that the decoder refused although it was whole and its checksum agreed.
     Refused(PackedError),
     /// Bytes that were not a block and were passed over to find the next one. Comes before the
@@ -155,6 +157,8 @@ fn frame<F: FnMut(Frame) + ?Sized>(window: &[u8; BLOCK_BYTES], checksum: Checksu
 /// count of what could not be read, which ends reading when it is too much.
 pub struct Sequencer {
     decoder: Decoder,
+    /// The nonce of the start whose blocks about the capture are read.
+    about: Option<u16>,
     /// Bytes passed over and not yet said so.
     skipped: u64,
     in_a_row: u64,
@@ -167,6 +171,7 @@ impl Sequencer {
     pub const fn with_start(width: Width, rule: StartRule) -> Self {
         Self {
             decoder: Decoder::with_start(width, rule),
+            about: None,
             skipped: 0,
             in_a_row: 0,
             stretches: 0,
@@ -178,6 +183,16 @@ impl Sequencer {
     #[must_use]
     pub fn reading_changes(mut self, reads: bool) -> Self {
         self.decoder = self.decoder.reading_changes(reads);
+        self
+    }
+
+    /// Blocks about the capture are read, those of the start with this nonce: for a start that asked for
+    /// them (`settings::Keep`). One that says that the trigger fired, or that the capture was stopped,
+    /// also tells the decoder which block comes first ([`Decoder::begins_at`]). One of another start is
+    /// refused. Without this each of them is refused, as by every reader from before.
+    #[must_use]
+    pub fn reading_about(mut self, nonce: u16) -> Self {
+        self.about = Some(nonce);
         self
     }
 
@@ -236,6 +251,9 @@ impl Sequencer {
                     out(Item::Skipped { bytes: self.skipped });
                     self.skipped = 0;
                 }
+                if let Some(nonce) = self.about.filter(|_| is_about(block)) {
+                    return self.about(block, nonce, out);
+                }
                 match self.decoder.take_into(block, ahead, words, &mut |run| out(Item::Run(run))) {
                     Ok(taken) => {
                         self.in_a_row = 0;
@@ -258,6 +276,33 @@ impl Sequencer {
                 Ok(())
             }
         }
+    }
+
+    fn about<F: FnMut(Item) + ?Sized>(
+        &mut self,
+        block: &super::Block,
+        nonce: u16,
+        out: &mut F,
+    ) -> Result<(), ReadError> {
+        let read = About::read(block).and_then(|about| {
+            let found = about.nonce;
+            if found == nonce { Ok(about) } else { Err(PackedError::OtherStart { expected: nonce, found }) }
+        });
+        match read {
+            Ok(about) => {
+                if about.hold != Hold::Waiting {
+                    self.decoder.begins_at(about.first_block);
+                }
+                self.in_a_row = 0;
+                self.in_stretch = false;
+                out(Item::About(about));
+            }
+            Err(error) => {
+                self.unread(BLOCK_BYTES as u64)?;
+                out(Item::Refused(error));
+            }
+        }
+        Ok(())
     }
 
     /// Says what was passed over and not yet said, when the stream ends.
@@ -306,6 +351,13 @@ impl Reader {
     #[must_use]
     pub fn reading_changes(mut self, reads: bool) -> Self {
         self.sequencer = self.sequencer.reading_changes(reads);
+        self
+    }
+
+    /// Blocks about the capture are read: [`Sequencer::reading_about`].
+    #[must_use]
+    pub fn reading_about(mut self, nonce: u16) -> Self {
+        self.sequencer = self.sequencer.reading_about(nonce);
         self
     }
 

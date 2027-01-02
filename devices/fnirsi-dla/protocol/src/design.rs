@@ -33,9 +33,9 @@ pub mod features;
 pub mod status;
 
 pub use features::{
-    BOARD_THRESHOLD, BOARD_THRESHOLD_DLA16, Features, OutputCaps, SETTINGS_VERSION, SettingsCaps, TAG_BLOCKS,
-    TAG_MODEL, TAG_OUTPUTS, TAG_SETTINGS, TAG_THRESHOLD, TAG_TRIGGER, THRESHOLD_STEPS, ThresholdCaps,
-    ThresholdLine, ThresholdSetting, TriggerCaps,
+    BOARD_THRESHOLD, BOARD_THRESHOLD_DLA16, Features, OutputCaps, RING_UNIT, RingCaps, SETTINGS_VERSION,
+    SettingsCaps, TAG_BLOCKS, TAG_MODEL, TAG_OUTPUTS, TAG_RING, TAG_SETTINGS, TAG_THRESHOLD, TAG_TRIGGER,
+    THRESHOLD_STEPS, ThresholdCaps, ThresholdLine, ThresholdSetting, TriggerCaps,
 };
 pub use status::{Status, StatusError, TriggerState};
 
@@ -216,7 +216,8 @@ pub struct Report {
     /// The rates offered, as tag 13 has them ([`Report::offers_rate`]); `None` when the design
     /// does not say.
     pub rates_offered: Option<u32>,
-    /// What the settings frames can set (tags 9 to 12), and the blocks it sends (tags 14 and 15).
+    /// What the settings frames can set (tags 9 to 12), the blocks it sends (tags 14 and 15), the model
+    /// it is made for (tag 16) and what it keeps from before a trigger (tag 17).
     pub features: Features,
 }
 
@@ -577,7 +578,7 @@ impl Report {
             }
             let body = &words[at + 1..at + 1 + length];
             at += 1 + length;
-            if (1..=TAG_MODEL).contains(&tag) {
+            if (1..=TAG_RING).contains(&tag) {
                 // a tag that is known twice is a design that is wrong, not one that is newer
                 if seen & (1 << tag) != 0 {
                     return Err(ReportError::Malformed("a field is there twice"));
@@ -669,6 +670,12 @@ impl Report {
         self.rates_offered.is_none_or(|rates| {
             STOCK_RATES_HZ.iter().position(|&stock| stock == rate_hz).is_some_and(|at| rates >> at & 1 != 0)
         })
+    }
+
+    /// The ring for the time before the trigger, with the memory as the design reports it: a design
+    /// leaves the field out while its memory is not calibrated, and one that says both is not believed.
+    pub fn ring(&self) -> Option<RingCaps> {
+        self.features.ring.filter(|_| self.memory.is_some_and(|memory| memory.usable()))
     }
 
     /// The widths to offer with the memory as the design reports it, narrowest first: a width

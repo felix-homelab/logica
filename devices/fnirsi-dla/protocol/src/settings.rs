@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The settings frames of a design that reports tag 12 (`docs/packed-stream.md`, "Settings
-//! frames"): the start's words 10 and 11, the trigger table, the outputs and the light. Each
+//! frames"): the start's words 10 to 13, the trigger table, the outputs and the light. Each
 //! frame carries the settings version and a nonce, which the design gives back in its status
 //! words ([`crate::design::Status`]). `from_words` reads a frame the way a design does, so that
 //! a test's stand-in and the host agree. Added 2026-12-23 (#241).
@@ -11,7 +11,7 @@
 
 use core::fmt;
 
-use crate::design::features::{MOST_LEVELS, OUTPUTS, SETTINGS_VERSION};
+use crate::design::features::{MOST_LEVELS, OUTPUTS, RING_UNITS, RingCaps, SETTINGS_VERSION};
 use crate::fpga::{LaneMap, Trigger, start_triggered, width_of};
 
 /// The free bits of a trigger table's frame (the start and stop are [`crate::fpga::START`] and
@@ -118,6 +118,52 @@ pub fn start_settings(words: &[u32]) -> StartSettings {
         lanes: word(10),
         wait_for_table: word(11) & WAIT_FOR_TABLE != 0,
         nonce: (word(11) >> 16) as u16,
+    }
+}
+
+/// The notes the design takes in the time asked for before the trigger (`packed::Ring`).
+pub const NOTES: u32 = 16;
+/// The words of samples Logica asks for beyond the time the person wants: the design hears of the
+/// trigger a little late and may drop a block more until then.
+pub const KEEP_MORE: u64 = 1_024;
+
+/// What a start asks the design to keep from before its trigger (words 12 and 13, ADR 0028), only to
+/// a design that reports tag 17 ([`crate::design::Report::ring`]) and with a start that waits for the
+/// trigger table. A design that does not have the ring ignores the words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keep {
+    /// Word 12, bits 11:0: the most the ring may hold, in units of [`crate::design::RING_UNIT`]
+    /// blocks. Never 0, which asks for no ring.
+    pub units: u16,
+    /// Word 13: the words of samples (32 bits each) between two of the design's notes, a sixteenth
+    /// of the time. 0 drops by room only.
+    pub words_a_note: u32,
+}
+
+impl Keep {
+    /// At least `words` words of samples before the trigger's, as far as `ring` has room for them. A
+    /// time longer than word 13 can say is longer than the memory can hold: a block goes out after 2^17
+    /// words at the latest, and the memory's 2^19 blocks of those are the 2^36 words of 16 such notes.
+    pub fn at_least(words: u64, ring: RingCaps) -> Self {
+        let note = words.saturating_add(KEEP_MORE).div_ceil(u64::from(NOTES));
+        Self { units: ring.most_units, words_a_note: u32::try_from(note).unwrap_or(u32::MAX) }
+    }
+
+    /// The start of [`start`] with words 12 and 13: 14 words, the most the firmware takes at once.
+    pub fn start(self, start: [u32; 12]) -> [u32; 14] {
+        let mut words = [0; 14];
+        words[..12].copy_from_slice(&start);
+        words[12] = u32::from(self.units) & RING_UNITS;
+        words[13] = self.words_a_note;
+        words
+    }
+
+    /// What a start asks for, as a design reads it: `None` without the words, with a room of 0, or when
+    /// the start does not wait for the trigger table.
+    pub fn from_start(words: &[u32]) -> Option<Self> {
+        let &[room, words_a_note] = words.get(12..14)?.first_chunk()?;
+        let units = (room & RING_UNITS) as u16;
+        (units != 0 && start_settings(words).wait_for_table).then_some(Self { units, words_a_note })
     }
 }
 
