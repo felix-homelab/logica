@@ -104,7 +104,7 @@ impl Device for Wired {
             return Err(DeviceError::new("made up: the design did not load"));
         }
         wires.reloads += 1;
-        // what is wired HIGH stays held, the rest is freed
+        // the fake keeps what is wired HIGH (a device may free it), the rest is freed
         let high = wires.high.clone();
         wires.held.retain(|c| high.contains(c));
         self.output.enabled = false;
