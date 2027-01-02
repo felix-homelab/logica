@@ -727,7 +727,9 @@ at the top rates were right ([bench/threshold.md](../bench/threshold.md)).
 
 The rule of our capture design's trigger (#241, added 2026-12-23). The protocol crate's
 `trigger::Trigger` is its reference. `crates/core/src/trigger.rs` has the same rule for a
-trigger that Logica looks for, on every analyser (#508). The fast design's part for it
+trigger that Logica looks for, on every analyser (#508); `driver/tests/software_trigger.rs` holds
+the two against each other, from where the design of firmware 0.1.0 begins to look (after 250
+words) and from other samples. The fast design's part for it
 ([`fast_trigger.v`](../../../gateware/fast/README.md#the-trigger)) agrees with it in simulation, and
 its release build has the part in it, which ran on a DLA-32 Plus on 2026-12-23 (build 228, on the
 test pattern, nothing wired: "The driver's side of the table") and on 2026-12-24 (builds 246 and
