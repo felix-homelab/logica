@@ -1207,9 +1207,6 @@ impl Engine {
         None
     }
 
-    /// Ends a capture that began: the store is finished at its end and the state says whether it is
-    /// complete. The live decoders read on for about `wait` and then with every poll; at the end they
-    /// emit what is pending. `limit`: the guard ended it.
     /// Shows all that is kept of a capture that ended with the view it was `opened` with: it began
     /// before there was data to show, or with only the first of it.
     fn show_whole(&mut self, capture: &str, opened: Option<(Sample, Sample)>) {
@@ -1221,6 +1218,9 @@ impl Engine {
         }
     }
 
+    /// Ends a capture that began: the store is finished at its end and the state says whether it is
+    /// complete. The live decoders read on for about `wait` and then with every poll; at the end they
+    /// emit what is pending. `limit`: the guard ended it.
     fn end_live(
         &mut self,
         rest: Rest,
