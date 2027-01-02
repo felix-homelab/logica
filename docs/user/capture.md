@@ -56,6 +56,17 @@ when the analyser is unplugged: the capture ends and says so. Plug it in again t
 If data was lost, or if the device cannot tell whether any was (a DLA stream carries no counter),
 the capture says so in its notes, and every summary repeats it.
 
+### The computer stays awake
+
+While a capture runs or waits for its trigger, Logica keeps the computer from going to sleep by
+itself, and says "Keeping the computer awake" at the bottom of the window. The screen may turn
+off. Once no capture is under way, the computer sleeps as you have set it up.
+
+It does so on battery too: stop a capture that waits for its trigger if you do not need it any
+more. It does not stop a sleep that you ask for: closing a laptop's lid, choosing Sleep or
+shutting down ends what Logica can take in. On Linux it needs a desktop that takes such a request.
+The engine without a window (`logica mcp --headless`) does not keep the computer awake.
+
 ### If samples are lost
 
 At high rates the computer has to take in up to 250 MB every second. When it cannot, the device's memory fills
@@ -121,14 +132,14 @@ person in the app after a confirmation. An agent cannot switch them on, whatever
 with. In the window, open the analyser panel, choose "Set up" under Outputs, set the frequency
 and duty and switch the output on; Logica asks once more before it drives the pin.
 
-You can change an output while a capture runs. With Logica's own firmware that takes a version after
-0.1.0. With 0.1.0 Logica refuses the change, also a switching off, and does not make it later: stop
+You can change an output while a capture runs. With Logica's own firmware that takes 0.1.1 or later.
+With 0.1.0 Logica refuses the change, also a switching off, and does not make it later: stop
 the capture, or set the output again once it has ended. If the analyser does not confirm a change,
 Logica switches every output off and says so.
 
 With Logica's own firmware the analyser switches its outputs off by itself when nothing reaches
 it for a few seconds, as while the computer sleeps. With DLA firmware 0.1.0 that is about 4 seconds
-while idle and about 7 seconds during a capture (measured on a DLA-32 Plus); versions after 0.1.0
+while idle and about 7 seconds during a capture (measured on a DLA-32 Plus); 0.1.1 and later
 switch them off after 5 seconds also during a capture. Logica then shows them as off
 and says so; it does not switch them on again, you do.
 

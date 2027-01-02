@@ -144,19 +144,19 @@ fn a_device_error_mid_capture_is_a_failure_with_its_reason_and_the_data_kept() {
     let id = o["id"].as_str().unwrap().to_string();
     let c = summary(&mut e, &id);
     assert_eq!(c["state"], "aborted");
-    assert_eq!(c["failure"], "The cable came loose.");
+    assert_eq!(c["failure"], "The cable came loose. What was captured until then is kept.");
     assert_eq!(c["sampleCount"], 1_000, "what arrived is kept");
     let notes = c["notes"].to_string();
     assert!(notes.contains("failed after 1000 samples"), "{notes}");
     // the event says it ended early (as before) and why
     let Event::CaptureDone { stopped, failure, samples, .. } = done(&rx, &id) else { unreachable!() };
     assert!(stopped);
-    assert_eq!(failure.as_deref(), Some("The cable came loose."));
+    assert_eq!(failure.as_deref(), Some("The cable came loose. What was captured until then is kept."));
     assert_eq!(samples, 1_000);
     let json =
         serde_json::to_value(Event::CaptureDone { capture: id, samples, stopped, failure, limit: None })
             .unwrap();
-    assert_eq!(json["failure"], "The cable came loose.");
+    assert_eq!(json["failure"], "The cable came loose. What was captured until then is kept.");
 }
 
 #[test]
@@ -170,11 +170,11 @@ fn a_driver_that_panics_mid_capture_is_a_failure_with_the_data_kept() {
     assert_eq!(c["state"], "aborted");
     let why =
         "The device driver stopped unexpectedly, so the device was disconnected. Connect it again to use it.";
-    assert_eq!(c["failure"], why);
+    assert_eq!(c["failure"], format!("{why} What was captured until then is kept."));
     assert_eq!(c["sampleCount"], 1_000, "what arrived is kept");
     let Event::CaptureDone { stopped, failure, .. } = done(&rx, &id) else { unreachable!() };
     assert!(stopped);
-    assert_eq!(failure.as_deref(), Some(why));
+    assert_eq!(failure.as_deref(), Some(format!("{why} What was captured until then is kept.").as_str()));
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn a_failure_is_saved_and_read_back_and_a_stop_leaves_none() {
     let opened = run(&mut e, "file.open", json!({ "path": path }));
     let c = &opened["capture"];
     assert_eq!(c["state"], "aborted");
-    assert_eq!(c["failure"], "The cable came loose.");
+    assert_eq!(c["failure"], "The cable came loose. What was captured until then is kept.");
 
     // a capture stopped by the person has none, in the summary or the event
     let rx = e.subscribe();
@@ -238,7 +238,7 @@ fn a_failure_while_one_channel_ran_ahead_ends_readable_and_saveable() {
     run(&mut e, "capture.close", json!({ "capture": id }));
     let opened = run(&mut e, "file.open", json!({ "path": path }));
     assert_eq!(opened["capture"]["sampleCount"], 1_000);
-    assert_eq!(opened["capture"]["failure"], "The cable came loose.");
+    assert_eq!(opened["capture"]["failure"], "The cable came loose. What was captured until then is kept.");
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -308,7 +308,11 @@ fn a_full_disk_ends_the_capture_readable_and_saveable() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     };
     let failure = failure.expect("a failure");
-    assert!(failure.contains("Could not write chunk") && failure.contains("kept in memory"), "{failure}");
+    assert!(
+        failure.contains("Could not write chunk")
+            && failure.ends_with("Save the capture to another disk. What was captured until then is kept."),
+        "{failure}"
+    );
     let c = summary(&mut e, &id);
     assert_eq!(c["state"], "aborted");
     assert!(!c["notes"].to_string().contains("could not be finished"), "{c}");
@@ -322,4 +326,133 @@ fn a_full_disk_ends_the_capture_readable_and_saveable() {
     let opened = run(&mut e, "file.open", json!({ "path": path }));
     assert_eq!(opened["capture"]["sampleCount"].as_u64(), Some(n));
     std::fs::remove_dir_all(&elsewhere).ok();
+}
+
+/// Takes the capture's data in until there is some.
+fn some_data(e: &mut Engine, id: &str) {
+    let started = std::time::Instant::now();
+    // the capture is listed only once it has begun
+    let count = |e: &mut Engine| {
+        let s = run(e, "session.get", json!({}));
+        let c = s["captures"].as_array().unwrap().iter().find(|c| c["id"] == id);
+        c.and_then(|c| c["sampleCount"].as_u64()).unwrap_or(0)
+    };
+    while count(e) < 1_000 {
+        assert!(started.elapsed().as_secs() < 30, "no data");
+        e.poll();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_capture_nobody_moved_the_view_of_ends_showing_all_of_it() {
+    // issue #519: the view stayed as the capture began, mostly empty
+    let mut e = engine();
+    configure(&mut e, "synthetic/mix", 1_000_000);
+    let o = run(&mut e, "capture.start", json!({ "device": "synthetic/mix" }));
+    let c = summary(&mut e, o["id"].as_str().unwrap());
+    assert_eq!((&c["view"]["from"], &c["view"]["to"]), (&json!(0), &json!(1_000_000)), "{c}");
+
+    // and one stopped, which shows all that was captured until then
+    configure(&mut e, "synthetic/mix", 1 << 52);
+    let o = run(&mut e, "capture.start", json!({ "device": "synthetic/mix", "wait": false }));
+    let id = o["id"].as_str().unwrap().to_string();
+    some_data(&mut e, &id);
+    run(&mut e, "capture.stop", json!({ "device": "synthetic/mix" }));
+    let c = summary(&mut e, &id);
+    assert_eq!((&c["view"]["from"], &c["view"]["to"]), (&json!(0), &c["sampleCount"]), "{c}");
+}
+
+#[test]
+fn a_view_set_while_capturing_stays_when_the_capture_ends() {
+    let mut e = engine();
+    configure(&mut e, "synthetic/mix", 1 << 52);
+    let o = run(&mut e, "capture.start", json!({ "device": "synthetic/mix", "wait": false }));
+    let id = o["id"].as_str().unwrap().to_string();
+    some_data(&mut e, &id);
+    run(&mut e, "view.set", json!({ "capture": id, "from": 100, "to": 900 }));
+    run(&mut e, "capture.stop", json!({ "device": "synthetic/mix" }));
+    let c = summary(&mut e, &id);
+    assert_eq!((&c["view"]["from"], &c["view"]["to"]), (&json!(100), &json!(900)), "{c}");
+}
+
+/// Runs a command as an agent, whose view changes are in the history (the person's are not).
+fn agent(e: &mut Engine, command: &str, input: Value) -> Value {
+    e.execute(&Actor::Agent("test".into()), &Invocation { command: command.into(), input })
+        .unwrap_or_else(|x| panic!("{command}: {}", x.message))
+}
+
+/// A capture that runs until it is stopped, with some data already.
+fn running(e: &mut Engine) -> String {
+    configure(e, "synthetic/mix", 1 << 52);
+    let o = run(e, "capture.start", json!({ "device": "synthetic/mix", "wait": false }));
+    let id = o["id"].as_str().unwrap().to_string();
+    some_data(e, &id);
+    id
+}
+
+fn range(e: &mut Engine, id: &str) -> (u64, u64) {
+    let c = summary(e, id);
+    (c["view"]["from"].as_u64().unwrap(), c["view"]["to"].as_u64().unwrap())
+}
+
+fn whole(e: &mut Engine, id: &str) -> (u64, u64) {
+    (0, summary(e, id)["sampleCount"].as_u64().unwrap())
+}
+
+fn stop(e: &mut Engine) {
+    run(e, "capture.stop", json!({ "device": "synthetic/mix" }));
+}
+
+#[test]
+fn undoing_a_view_set_while_capturing_after_the_end_shows_the_whole_capture() {
+    // issue #523: the view the capture began with came back, mostly "0 s to 0 s"
+    let mut e = engine();
+    let id = running(&mut e);
+    agent(&mut e, "view.set", json!({ "capture": id, "from": 100, "to": 900 }));
+    stop(&mut e);
+    agent(&mut e, "history.undo", json!({}));
+    assert_eq!(range(&mut e, &id), whole(&mut e, &id));
+    agent(&mut e, "history.redo", json!({}));
+    assert_eq!(range(&mut e, &id), (100, 900));
+    agent(&mut e, "history.undo", json!({}));
+    assert_eq!(range(&mut e, &id), whole(&mut e, &id));
+}
+
+#[test]
+fn undoing_a_view_set_while_capturing_during_it_shows_what_there_is_and_still_ends_whole() {
+    let mut e = engine();
+    let id = running(&mut e);
+    agent(&mut e, "view.set", json!({ "capture": id, "from": 100, "to": 900 }));
+    agent(&mut e, "history.undo", json!({}));
+    assert_eq!(range(&mut e, &id), whole(&mut e, &id));
+    // nobody's view again: the end shows all of it
+    stop(&mut e);
+    assert_eq!(range(&mut e, &id), whole(&mut e, &id));
+}
+
+#[test]
+fn a_view_redone_while_capturing_stays_and_can_be_undone_after_the_end() {
+    let mut e = engine();
+    let id = running(&mut e);
+    agent(&mut e, "view.set", json!({ "capture": id, "from": 100, "to": 900 }));
+    agent(&mut e, "history.undo", json!({}));
+    agent(&mut e, "history.redo", json!({}));
+    assert_eq!(range(&mut e, &id), (100, 900));
+    stop(&mut e);
+    assert_eq!(range(&mut e, &id), (100, 900));
+    agent(&mut e, "history.undo", json!({}));
+    assert_eq!(range(&mut e, &id), whole(&mut e, &id));
+}
+
+#[test]
+fn undo_brings_back_a_view_someone_set_while_capturing_exactly() {
+    let mut e = engine();
+    let id = running(&mut e);
+    run(&mut e, "view.set", json!({ "capture": id, "from": 10, "to": 500 }));
+    agent(&mut e, "view.set", json!({ "capture": id, "from": 100, "to": 900 }));
+    agent(&mut e, "history.undo", json!({}));
+    assert_eq!(range(&mut e, &id), (10, 500));
+    stop(&mut e);
+    assert_eq!(range(&mut e, &id), (10, 500));
 }

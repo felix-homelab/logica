@@ -34,6 +34,11 @@ pub struct DeviceEntry {
     /// Why the engine disconnected it by itself (it was unplugged, or its driver stopped
     /// unexpectedly), until it is connected again. Its outputs are then not known to be off.
     pub disconnected_why: Option<String>,
+    /// The connected analyser's inputs that it holds HIGH whatever is on their wires (or whose
+    /// signal is above the highest threshold, about 9 V); empty when none. Absent when the device
+    /// is not connected or cannot tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_inputs: Option<Vec<u32>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -97,6 +102,7 @@ fn entries_of(e: &Engine) -> Vec<DeviceEntry> {
             capturing: e.running.iter().any(|r| r.devices.contains(&info.id)),
             outputs: e.devices.get(&info.id).map(|d| d.outputs.clone()).unwrap_or_default(),
             disconnected_why: e.lost.get(&info.id).cloned(),
+            held_inputs: e.devices.get(&info.id).and_then(|d| d.held.clone()),
         })
         .collect()
 }
@@ -189,7 +195,15 @@ pub(crate) fn list(e: &mut Engine, _: &Ctx, _: Nothing) -> Result<Done, CommandE
     Ok(Done::query(out(&DeviceListOut { devices: entries(e) })))
 }
 
+fn not_quitting(e: &Engine) -> Result<(), CommandError> {
+    if e.ending.began() {
+        return Err(err(ErrorCode::Busy, "Logica is closing, so nothing new is started."));
+    }
+    Ok(())
+}
+
 pub(crate) fn connect(e: &mut Engine, ctx: &Ctx, i: DeviceRef) -> Result<Done, CommandError> {
+    not_quitting(e)?;
     let found = entry_to_use(e, &i.device, |info| info.problem.is_some() || info.waiting.is_some())?;
     if let Some(why) = found.info.problem.as_ref().or(found.info.waiting.as_ref()) {
         let (model, later) = (&found.info.model, asked_later(e));
@@ -227,7 +241,10 @@ pub(crate) fn drop_gone(e: &mut Engine, id: &str) -> bool {
 
 fn open(e: &mut Engine, id: &str) -> Result<(), CommandError> {
     let k = e.catalogue.iter().find(|c| c.1.id == id).map(|c| c.0).unwrap_or(0);
-    let dev = e.drivers[k].open(id).map_err(|x| err(ErrorCode::Failed, x.0))?;
+    let mut dev = e.drivers[k].open(id).map_err(|x| err(ErrorCode::Failed, x.0))?;
+    // once for this connection, about 0.12 s with the analysers that can tell; a failure is no
+    // claim either way, and shows itself with the next command
+    let held = dev.held_inputs().ok().flatten();
     // drivers switch their outputs off when they open a device (ADR 0008)
     let outputs = (0..dev.capabilities().outputs)
         .map(|index| Output { index, enabled: false, frequency_hz: 1_000.0, duty_percent: 50.0 })
@@ -244,8 +261,10 @@ fn open(e: &mut Engine, id: &str) -> Result<(), CommandError> {
             channels: Vec::new(),
             outputs,
             output_queue,
+            held,
         },
     );
+    crate::cmd::held::say(e, id);
     Ok(())
 }
 
@@ -303,7 +322,10 @@ pub(crate) fn read_outputs(d: &mut OpenDevice) {
     }
 }
 
-fn connected_device<'a>(e: &'a mut Engine, device: &str) -> Result<&'a mut OpenDevice, CommandError> {
+pub(crate) fn connected_device<'a>(
+    e: &'a mut Engine,
+    device: &str,
+) -> Result<&'a mut OpenDevice, CommandError> {
     let lost = e.lost.get(device);
     e.devices.get_mut(device).ok_or_else(|| {
         let why = lost.map_or_else(|| format!("Connect {device} first with device.connect."), Clone::clone);
@@ -470,7 +492,7 @@ pub struct CaptureStartOut {
 
 /// The name a device's channels carry in a capture of several devices: its model without the
 /// driver's prefix, numbered when two are alike.
-fn labels(models: &[String]) -> Vec<String> {
+pub(crate) fn labels(models: &[String]) -> Vec<String> {
     let short: Vec<String> =
         models.iter().map(|m| m.strip_prefix("Virtual analyser: ").unwrap_or(m).to_string()).collect();
     short
@@ -560,6 +582,7 @@ fn check_together(
 }
 
 pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done, CommandError> {
+    not_quitting(e)?;
     let mut ids = vec![i.device.clone()];
     ids.extend(i.with.clone().unwrap_or_default());
     check_together(e, ctx, &ids, i.align.as_ref())?;
@@ -615,6 +638,7 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         },
     };
     let stop = StopSignal::new();
+    e.ending.watch(&stop);
     let stop2 = stop.clone();
     let sources: Vec<Source> = devs.iter().map(|(_, d)| device_source(d.info())).collect();
     let source = match sources.as_slice() {
@@ -629,13 +653,17 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         },
     };
     let (mut sink, feed) = crate::live::relay();
+    // the thread sets its devices aside when done, so that quitting reaches their outputs even
+    // while a command holds the engine and has yet to collect them
+    let ending = e.ending.clone();
     let handle = if devs.len() == 1 {
         let (d, mut dev) = devs.remove(0);
         std::thread::spawn(move || {
             let r = dev.run(&mut sink, &stop2).map_err(|x| x.0);
+            ending.set_aside(&d, dev);
             // dropping the sink tells the engine the device is done
             drop(sink);
-            (vec![(d, dev)], r)
+            (vec![d], r)
         })
     } else {
         let models: Vec<String> = devs.iter().map(|(_, d)| d.info().model.clone()).collect();
@@ -650,9 +678,16 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
             })
             .collect();
         std::thread::spawn(move || {
-            let r = crate::group::run(members, &mut sink, &stop2);
+            let (devices, r) = crate::group::run(members, &mut sink, &stop2);
+            let ids = devices
+                .into_iter()
+                .map(|(d, dev)| {
+                    ending.set_aside(&d, dev);
+                    d
+                })
+                .collect();
             drop(sink);
-            r
+            (ids, r)
         })
     };
     let guard = crate::intake::Guard {
@@ -676,6 +711,7 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         intake,
         samples,
         begun: false,
+        opened: None,
         ended: false,
         slice: crate::engine::DECODE_SLICE,
         failed: None,
@@ -683,7 +719,11 @@ pub(crate) fn start(e: &mut Engine, ctx: &Ctx, i: CaptureStartIn) -> Result<Done
         warned: Vec::new(),
         limit: None,
         keep: i.keep.clone(),
+        _underway: e.underway.count(),
     };
+    if i.keep.is_some() {
+        e.rings.insert(id.clone());
+    }
     let wait = i.wait.unwrap_or(true);
     let mut capture = None;
     if wait {

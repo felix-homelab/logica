@@ -35,6 +35,11 @@ pub enum News {
     Note(Note),
     /// The sample the hardware trigger fired at.
     Trigger(Sample),
+    /// Samples the device lost. A view that reaches past `at` comes later.
+    Gap {
+        at: Sample,
+        samples: u64,
+    },
     /// Data could not be taken in; the device is stopped and the rest of its data is left out.
     Failed(String),
     /// A limit of the capture guard was reached while the engine did not look; the device is stopped.
@@ -221,6 +226,7 @@ impl Intake {
             Delivery::Trigger(at) => self.tell(News::Trigger(at)),
             // what comes after a failure would leave a gap
             _ if self.failed => {}
+            Delivery::Gap { at, samples } => self.tell(News::Gap { at, samples }),
             Delivery::Begin { channels, initial, sample_rate_hz } => {
                 let Some(target) = self.target.take() else {
                     return self.fail("The device began the capture twice.".into());
@@ -240,9 +246,7 @@ impl Intake {
                 if let Err(e) = data.apply(store) {
                     let why = match store.write_failure() {
                         // a full disk: nothing that arrived is lost (`CaptureStore::write_failure`)
-                        Some(_) => format!(
-                            "{e}. Everything until then is kept in memory and can be saved to another disk."
-                        ),
+                        Some(_) => format!("{e}. Save the capture to another disk."),
                         None => e.to_string(),
                     };
                     self.fail(why);

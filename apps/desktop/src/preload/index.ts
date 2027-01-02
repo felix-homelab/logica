@@ -61,15 +61,15 @@ ipcRenderer.on('logica:engine', (_e, s: { state: string; reason?: string }) => {
 });
 
 // main asks before closing the window: which captures have unsaved changes?
-let unsavedProvider: (() => string[]) | undefined;
+let unsavedProvider: (() => { titles: string[]; capturing: string[] }) | undefined;
 ipcRenderer.on('logica:before-close', () => {
-  let titles: string[] = [];
+  let unsaved: { titles: string[]; capturing: string[] } = { titles: [], capturing: [] };
   try {
-    titles = unsavedProvider?.() ?? [];
+    unsaved = unsavedProvider?.() ?? unsaved;
   } catch {
-    titles = [];
+    // closing goes on without the question
   }
-  ipcRenderer.send('logica:unsaved', titles);
+  ipcRenderer.send('logica:unsaved', unsaved.titles, unsaved.capturing);
 });
 
 // Main may send before the page has subscribed: keep the latest value of each channel (and every
@@ -77,7 +77,7 @@ ipcRenderer.on('logica:before-close', () => {
 const latest = new Map<string, unknown>();
 const fileQueue: string[][] = [];
 const subscribers = new Map<string, Set<(v: unknown) => void>>();
-for (const channel of ['logica:engine', 'logica:update', 'logica:env', 'logica:settings', 'logica:mcp', 'logica:open-files', 'logica:menu', 'logica:started-by-agent', 'logica:releases']) {
+for (const channel of ['logica:engine', 'logica:update', 'logica:env', 'logica:settings', 'logica:mcp', 'logica:awake', 'logica:open-files', 'logica:menu', 'logica:started-by-agent', 'logica:releases']) {
   ipcRenderer.on(channel, (_e, value: unknown) => {
     const subs = subscribers.get(channel);
     if (channel === 'logica:open-files' && !subs?.size) {
@@ -137,6 +137,7 @@ contextBridge.exposeInMainWorld('logica', {
   setSettings: (s: unknown): Promise<unknown> => ipcRenderer.invoke('logica:settings-set', s),
   onSettings: (l: (s: unknown) => void) => on('logica:settings', l),
   onMcp: (l: (m: { port: number | null; error: string | null }) => void) => on('logica:mcp', l),
+  onAwake: (l: (awake: boolean) => void) => on('logica:awake', l),
   onOpenFiles: (l: (files: string[]) => void) => on('logica:open-files', l),
   onMenu: (l: (id: string) => void) => on('logica:menu', l),
   onStartedByAgent: (l: () => void) => on('logica:started-by-agent', l),
@@ -147,7 +148,7 @@ contextBridge.exposeInMainWorld('logica', {
   /** Writes to the app's log file (logs/logica.log). */
   log: (level: 'info' | 'warn' | 'error', message: string): void => ipcRenderer.send('logica:log', level, message),
   /** Tells main which captures have unsaved changes when it asks before closing. */
-  provideUnsaved: (f: () => string[]): void => {
+  provideUnsaved: (f: () => { titles: string[]; capturing: string[] }): void => {
     unsavedProvider = f;
   },
   onUpdate: (l: (u: { version: string }) => void) => on('logica:update', l),

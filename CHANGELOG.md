@@ -7,6 +7,50 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ## [Unreleased]
 
+### Added
+
+- Logica keeps the computer from going to sleep while a capture runs or waits for its trigger, and
+  says so at the bottom of the window. The screen may turn off. Closing a laptop's lid still puts it
+  to sleep, and the engine without a window does not do this. (#529)
+- A FNIRSI DLA with Logica's firmware says which inputs it holds HIGH whatever is on their wires,
+  in the device list and over MCP, where before such an input showed a steady HIGH without a word.
+  Logica looks when connecting, and after a capture where that could have changed. The new commands
+  `device.checkInputs` and `device.reload` (MCP: `device` with `check_inputs` and `reload`) look on
+  request and load the FPGA anew, which frees the inputs whose wires are off or LOW and switches
+  every output off. FNIRSI's firmware is not affected. (#516)
+- The window marks a held input with a sign on its channel, says why, and offers to reload the FPGA, asking first;
+  then it says which inputs are free. A capture in which a held input reads HIGH says so in a
+  warning. (#517)
+
+### Changed
+
+- The computer takes and stores a busy signal of the DLA's packed stream about 1.5 times as
+  fast at 4 channels and 1 GS/s and the other rates where every sample is new: busy blocks are read
+  on two threads and go to the capture as samples, and the capture sums up a busy channel with less
+  work. (#515)
+
+### Fixed
+
+- Undoing an agent's view change made during a capture shows all of the capture instead of the
+  empty view it began with. `view.set` takes `whole` to ask for that view. (#527)
+- A capture started by a command, as an agent does, opens showing all of it instead of an empty
+  view, and a short capture from the Capture button no longer ends showing only its first part or
+  nothing. A view that was moved while capturing stays. (#522)
+- Quitting Logica, also by closing its window or shutting the computer down, now stops running
+  captures, switches outputs off and closes the analysers before it ends, within a few seconds.
+  Before, the analyser went on capturing and the capture was lost; now it is under Recent at the
+  next start. Saving a long capture that keeps only its newest part takes a while; Logica waits for
+  it, and for a file you are saving, and a window says so. Working files that such captures left
+  behind are removed. Closing Logica while firmware is written asks first. `logica mcp --headless`
+  ends the same way on Ctrl-C, without keeping captures. (#507)
+- A triggered capture of 32 samples or fewer from a DLA with Logica's firmware holds the sample that
+  met the condition also when the capture design fires sooner than its usual window of samples
+  before the trigger, with the mark on it. The design of the released firmware does not do that, so
+  nothing changes with it. (#510)
+- A capture that failed says each thing once: why, then that what was captured is kept, only when
+  something is, then the technical detail. Before, an unplugged analyser was reported with that
+  sentence twice and the detail between them. (#505)
+
 ## [0.5.0] - 2027-01-01
 
 ### Added
@@ -22,7 +66,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 - Logica says when GitHub has newer firmware for your DLA-32 Plus or DLA-16 Plus that runs Logica's
   firmware, shows what is new, and on "Download…" fetches it and shows what it would write; nothing
   is written until you confirm. It takes only a release signed with the maintainer's key and sends
-  nothing about you or your analyser. The setting "Check for updates" switches it off. (#479, #480)
+  nothing about you or your analyser. The setting "Check for updates" switches it off. (#479, #480, #502)
 - On macOS, and on Linux when Logica does not run as an AppImage, Logica says when there is a newer
   version of itself and links to the download page. The setting "Check for updates" switches this off
   too. (#482)

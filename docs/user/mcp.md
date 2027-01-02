@@ -25,7 +25,8 @@ the agent that started it.
   endpoint, found through the lock file. If the app is not running and a display is available, it
   starts the app minimised first, marked "started by an agent" (ADR 0007); it finds the app once
   that has been started for the first time. With `--headless`, or
-  without a display (CI), it runs a windowless engine instead.
+  without a display (CI), it runs a windowless engine instead. The app keeps the computer awake
+  while a capture is under way; the windowless engine does not.
 - **Streamable HTTP**: the engine serves `http://127.0.0.1:<port>/mcp` while the app runs.
   Several agents can attach at once; all share the session with the window.
 - **WSL with the app on Windows:** `claude mcp add logica -- /mnt/c/…/logica.exe mcp` (stdio
@@ -40,6 +41,12 @@ client information, and the earlier session-based versions (through the official
 `rmcp`). Either way, a client's name becomes its actor `agent:<name>`.
 
 ## Security
+
+For a DLA with Logica's firmware, `device.list` and `device.connect` name in `heldInputs` the inputs
+the analyser holds HIGH whatever is on their wires (or whose signal is above about 9 V): a capture's
+HIGH there says nothing. The `device` tool's `check_inputs` looks again, and `reload` loads the FPGA
+anew (about 3 s), which frees them only while their wires are off or LOW, and switches every output
+off.
 
 - The server binds to 127.0.0.1 only.
 - HTTP requests need a random bearer token, made new at every engine start and stored in the lock

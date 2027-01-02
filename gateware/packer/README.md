@@ -210,6 +210,54 @@ with changes (207) and +0.82 to +1.14 ns with runs (210); the server gives each 
 best seed (word clock +1.413 and +1.239 ns), so at the lowest seed the word clock is known to have
 +0.535 ns or more.
 
+## 128 bits a clock
+
+`wide_packer` (`rtl/wide_packer.v`, 2027-01-02, #525 slice 1) is `changes_packer` with four slots in
+place of two and a sender that puts out a block 128 bits at a time on a clock of its own, the memory's
+100 MHz. **It is a part: no design has it yet.** It is there because the path from the packer into the
+memory passes 400 MB/s today, and a signal that does not pack needs 512 at the doubled rates (#513).
+
+- **The blocks are the same.** `changes_blocks` decides and writes them; it is `changes_packer` without
+  its RAMs and its sender, and nothing but the number of slots is changed. The two stand side by side
+  so that the designs of today build from unchanged sources. Built from shared parts, the release's
+  design was placed differently: another bitstream (483 beside 482), and a block RAM more. A change to
+  one of the two is a change to both, and the same check runs both.
+- **The slots cross the clocks.** The packer fills one while the sender reads another. Each has a toggle
+  in each clock, filled and sent, seen by the other side through two registers.
+- **A block is 64 rows of four words**, in about 66 clocks: the header, the payload, and a last row with
+  word 254 and the checksum. What each slot holds is in eight block RAMs of 32 bits, a pair for each
+  place in a row: the words as they came and as changes.
+- **The checksum in two steps.** It is linear, so what a row's 128 bits add is worked out a clock ahead,
+  and only the checksum so far, 32 bits, runs in a loop. The words are taken one place late, so that the
+  last row's sum is over exactly the words before the checksum.
+- **No room:** rows wait in a queue of 16 (`out_ready`), then the slots fill, then words are dropped
+  between whole blocks and said, as in `changes_packer`.
+- **A restart** (`restart`) drops what is left of a capture, also in the middle of a block. `done` on the
+  packer's clock and `out_idle` on the sender's say together that nothing of it is left. The next
+  capture's blocks begin at number 0.
+
+**Checked** (2027-01-02, Icarus Verilog 13):
+
+- `bash gateware/packer/sim/check_changes.sh wide`: the runs of `changes_packer` for 4, 8, 16 and 32
+  channels and both folds, with cuts, flushes and drops, and six more with a restart at a random place
+  before each capture. **All 32 runs pass and all 38 copies with one fault each fail**, 15 of them with a
+  fault in what is new here: a wrong step of the checksum, rows or words swapped, a slot freed as its
+  block begins, a queue that runs over, a restart that leaves something behind.
+- `bash gateware/packer/sim/check_rate.sh`: noise in every clock for 5 ms, through the memory's
+  controller on a model of 2 MB, read again at 310 MB/s. **None of 625,000 words is lost
+  at 4, 8, 16 or 32 channels**, with 511.8 MB/s into the memory. The path of today, as the check's
+  counterpart, passes 398.3 MB/s and loses 20.4 %. The model has to hold what is not read, 1 MB here.
+  With one of 32 KB, as an earlier simulation had, the memory is full at once and the reader sets the
+  pace.
+
+**Built** for its size and speed between four pins (`fit/build_wide.tcl`, build 485, Pango Design Suite
+2024.2-SP2, one seed): 1,953 LUTs as mapped, 2,460 registers and 5.5 block RAMs, with +1.88 ns at
+125 MHz and +1.90 ns at 100 MHz. Today's packer, FIFO and gathering take 1,538, 1,815 and 8 the same way
+(473), so the path costs **415 LUTs more** and 2.5 block RAMs less. #525 expected about 430 in the
+whole design.
+
+Not done: the way past the memory and the fast design's use of it (#525, slice 2), and a device.
+
 ## Files
 
 | File | What it is |
@@ -219,7 +267,9 @@ best seed (word clock +1.413 and +1.239 ns), so at the lowest seed the word cloc
 | [`sim/word_packer_tb.v`](sim/word_packer_tb.v), [`sim/check_words.sh`](sim/check_words.sh) | its check against `packed::WordEncoder`, for every width |
 | [`sim/check_cut.sh`](sim/check_cut.sh), [`sim/word_encoder_model.v`](sim/word_encoder_model.v) | its check with words that begin a block, against a model in Verilog; needs no cargo |
 | [`rtl/changes_packer.v`](rtl/changes_packer.v) | the packer with blocks of changes |
-| [`sim/changes_packer_tb.v`](sim/changes_packer_tb.v), [`sim/check_changes.sh`](sim/check_changes.sh) | its check against `packed::ChangesEncoder`, and its faulty copies |
+| [`sim/changes_packer_tb.v`](sim/changes_packer_tb.v), [`sim/check_changes.sh`](sim/check_changes.sh) | its check against `packed::ChangesEncoder`, and its faulty copies; with `wide` those of `wide_packer` |
+| [`rtl/wide_packer.v`](rtl/wide_packer.v), [`rtl/changes_blocks.v`](rtl/changes_blocks.v), [`rtl/wide_sender.v`](rtl/wide_sender.v) | the packer that sends 128 bits a clock: its slots, what makes the blocks, and its sender |
+| [`sim/check_rate.sh`](sim/check_rate.sh), [`sim/wide_rate_tb.v`](sim/wide_rate_tb.v) | noise through it into the memory's controller, read at 310 MB/s; needs no cargo |
 | [`sim/packed_encoder_tb.v`](sim/packed_encoder_tb.v) | the check against the reference, in a simulator |
 | [`sim/check.sh`](sim/check.sh) | runs that check for 8, 16 and 32 channels, a word and two words in a cycle |
 | [`fit/packer_fit_top.v`](fit/packer_fit_top.v) | the encoder between three pins, for the suite to place and time |
@@ -227,6 +277,7 @@ best seed (word clock +1.413 and +1.239 ns), so at the lowest seed the word cloc
 | [`fit/build.tcl`](fit/build.tcl) | the run of the suite, up to the timing report |
 | [`fit/words_fit_top.v`](fit/words_fit_top.v), [`fit/words_fit.fdc`](fit/words_fit.fdc) | `word_packer` or `changes_packer` between three pins, at 125 MHz |
 | [`fit/build_words.tcl`](fit/build_words.tcl), [`fit/build_changes.tcl`](fit/build_changes.tcl) | the run of the suite for each of the two |
+| [`fit/wide_fit_top.v`](fit/wide_fit_top.v), [`fit/wide_fit.fdc`](fit/wide_fit.fdc), [`fit/build_wide.tcl`](fit/build_wide.tcl) | `wide_packer` between four pins, at 125 and 100 MHz |
 | [`PROVENANCE.md`](PROVENANCE.md) | what was looked at to write this |
 
 ## Checking it in a simulator

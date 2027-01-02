@@ -5,7 +5,7 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use super::*;
-use logica_fnirsi_dla_protocol::packed::stream_pattern;
+use logica_fnirsi_dla_protocol::packed::{ChangesEncoder, Sequencer, crc32, holds_changes, stream_pattern};
 
 fn busy(i: u64) -> u32 {
     (i / 3) as u32
@@ -95,6 +95,9 @@ fn same(
     assert_eq!(a.0.edges, b.0.edges, "{what}: edges");
     assert_eq!(a.0.end, b.0.end, "{what}: end");
     assert_eq!(a.0.trigger, b.0.trigger, "{what}: trigger");
+    assert_eq!(a.0.gaps, b.0.gaps, "{what}: gaps");
+    let missing: u64 = a.0.gaps.iter().map(|gap| gap.1).sum();
+    assert_eq!(missing, a.1.lost.samples + a.1.dropped, "{what}: as many as the notes say");
     assert_eq!(a.1.samples(), b.1.samples(), "{what}: samples");
     assert_eq!(a.1.loss_note(), b.1.loss_note(), "{what}: loss note");
     assert_eq!(a.1.drop_note(), b.1.drop_note(), "{what}: drop note");
@@ -232,6 +235,28 @@ fn a_stream_with_a_trigger_and_a_lost_first_block_places_it_the_same() {
             same(&one, &many, &format!("{width:?} lost {lost:?}"));
         }
     }
+}
+
+/// The block behind a gap is so long that its first samples go to the sink before its last ones are
+/// fed: the gap has to be said before that ([`Recorder`] checks it).
+#[test]
+fn a_gap_is_said_before_a_long_block_behind_it_goes_on() {
+    let (mut blocks, mut encoder) = (Vec::new(), Encoder::new(Width::W16));
+    for index in 0..1_000u64 {
+        encoder.push(busy(index) * 0x1111, &mut |b| blocks.push(*b));
+    }
+    encoder.drop_samples(500, &mut |b| blocks.push(*b));
+    let before = blocks.len();
+    for index in 1_500..60_000u64 {
+        encoder.push(if index / 200 % 2 == 0 { 0 } else { 0xFFFF }, &mut |b| blocks.push(*b));
+    }
+    encoder.finish(&mut |b| blocks.push(*b));
+    assert!(blocks.len() - before <= 3, "long blocks: {}", blocks.len() - before);
+    let (bytes, lines) = (bytes_of(&blocks), lines_of(Width::W16));
+    let one = on_one_thread(Width::W16, StartRule::FromZero, &lines, 60_000, &bytes, bytes.len());
+    let many = on_threads(Width::W16, StartRule::FromZero, &lines, 60_000, &bytes, bytes.len());
+    same(&one, &many, "a long block");
+    assert_eq!(one.0.gaps, [(1_000, 500)]);
 }
 
 #[test]
@@ -386,6 +411,79 @@ fn a_drop_is_reported_for_what_the_capture_holds_of_it_wherever_the_capture_ends
                 let place = (dropped > 0).then_some(3_000);
                 assert_eq!((one.1.dropped, one.1.first_drop), (dropped, place), "{width:?}, {what}");
                 assert_eq!(one.1.samples(), end, "{width:?}, {what}");
+            }
+        }
+    }
+}
+
+/// The stream of `signal` at `width` as blocks of changes, with a cut before word `trigger_at`.
+fn changed_stream(width: Width, signal: fn(u64) -> u32, words: u64, trigger_at: Option<u64>) -> Vec<Packed> {
+    let mut blocks = Vec::new();
+    let mut encoder = ChangesEncoder::new(width, 1 << 17);
+    let (bits, in_word) = (width.bits(), u64::from(32 / width.bits()));
+    for word in 0..words {
+        if trigger_at == Some(word) {
+            encoder.cut(&mut |b| blocks.push(*b));
+        }
+        let samples = (0..in_word).fold(0, |all, place| {
+            all | (signal(word * in_word + place) & width.mask()) << (u64::from(bits) * place)
+        });
+        encoder.push(samples, word, &mut |b| blocks.push(*b));
+    }
+    encoder.finish(&mut |b| blocks.push(*b));
+    blocks
+}
+
+/// A change in nearly every word, and stretches that hardly change.
+fn dense_then_sparse(i: u64) -> u32 {
+    if (i / 40_000).is_multiple_of(2) { (i / 3) as u32 } else { (i / 5_000) as u32 }
+}
+
+// a busy stream's blocks of changes are read on two threads and go on as words; the intake on one
+// thread reads each in turn as runs, and the engine must not see a difference
+#[test]
+fn a_busy_stream_of_changes_gives_the_same_edges_on_threads_as_on_one() {
+    for width in WIDTHS {
+        let lines = lines_of(width);
+        let samples = 300_000;
+        let words = samples / u64::from(32 / width.bits());
+        for trigger in [None, Some(words / 2)] {
+            let whole = changed_stream(width, dense_then_sparse, words, trigger);
+            assert!(whole.iter().filter(|b| holds_changes(b)).count() > 64, "enough to read ahead");
+            // a block lost, one damaged in its contents, one whose checksum is wrong
+            let mut hurt = whole.clone();
+            let changes: Vec<usize> = (1..hurt.len()).filter(|&at| holds_changes(&hurt[at])).collect();
+            let (lost, malformed, damaged) = (changes[3], changes[20], changes[40]);
+            hurt[damaged][8] ^= 1;
+            hurt[malformed][254] = (hurt[malformed][254] & !0xFF) | 251;
+            hurt[malformed][255] = crc32(&hurt[malformed][..255]);
+            hurt.remove(lost);
+            for (what, blocks) in [("whole", &whole), ("hurt", &hurt)] {
+                let bytes = bytes_of(blocks);
+                let rule = StartRule::FromZero;
+                let feeder = || {
+                    let infos = lines.iter().map(|&l| info(l)).collect();
+                    Feeder::new(lines.clone(), infos, 1e6, samples * 3 / 4)
+                };
+                let mut intake = Intake::new(width, rule, feeder()).reading_changes(true);
+                let mut one = Recorder::default();
+                for part in bytes.chunks(1 << 20) {
+                    if !intake.feeder.done() {
+                        intake.push(part, &mut one).unwrap();
+                    }
+                }
+                let fired = intake.fired();
+                let mut many = Recorder::default();
+                let sequencer = Sequencer::with_start(width, rule).reading_changes(true);
+                let ((), outcome) =
+                    crate::capture::stages::run_with(sequencer, feeder(), &mut many, |feed| {
+                        assert!(feed.push(&bytes));
+                    });
+                same(
+                    &(one, intake.feeder, fired, None),
+                    &(many, outcome.feeder, outcome.fired, outcome.error.map(|e| e.0)),
+                    &format!("{width:?} {what}, trigger {trigger:?}"),
+                );
             }
         }
     }

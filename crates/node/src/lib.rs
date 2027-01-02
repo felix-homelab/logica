@@ -87,6 +87,7 @@ pub struct LogicaEngine {
     shared: Arc<Shared>,
     events: Arc<Mutex<broadcast::Receiver<Event>>>,
     mcp: McpEndpoint,
+    work_dir: std::path::PathBuf,
 }
 
 #[napi]
@@ -95,8 +96,9 @@ impl LogicaEngine {
     /// (`docs/architecture.md`; the settings' memory for capture data), the engine's default when absent.
     #[napi(constructor)]
     pub fn new(work_dir: String, cache_mb: Option<u32>) -> Self {
+        let work_dir = std::path::PathBuf::from(work_dir);
         let mut cfg = EngineConfig {
-            data_dir: Some(work_dir.into()),
+            data_dir: Some(work_dir.clone()),
             vla_addresses: EngineConfig::vla_from_env(),
             usb: EngineConfig::usb_from_env(),
             guard: logica_engine::guard::GuardConfig::from_env(),
@@ -122,8 +124,14 @@ impl LogicaEngine {
         // the window confirms every output with the person; the engine refuses agents' output
         // commands and MCP does not offer them (ADR 0008)
         let shared = Shared::new(engine, true);
+        // the window's test of a quit while a file is saved
+        if let Some(ms) =
+            std::env::var("LOGICA_TEST_SLOW_SAVE").ok().and_then(|v| v.trim().parse::<u64>().ok())
+        {
+            shared.slow_writes(Duration::from_millis(ms.min(10_000)));
+        }
         let events = Arc::new(Mutex::new(shared.events()));
-        LogicaEngine { shared, events, mcp: McpEndpoint::new() }
+        LogicaEngine { shared, events, mcp: McpEndpoint::new(), work_dir }
     }
 
     /// Serves MCP on 127.0.0.1 and announces it in the lock file in `dataDir`. Returns the port.
@@ -139,6 +147,40 @@ impl LogicaEngine {
     #[napi]
     pub fn stop_mcp(&self) {
         self.mcp.stop();
+    }
+
+    /// The first step of the app's quit; not part of the command API. Captures stop at once,
+    /// also those a command waits for. Resolves within about `limitMs`, every device closed, to
+    /// `{"toKeep":n,"problems":[…]}`. `promised`: captures the person was told are kept.
+    #[napi]
+    pub fn shutdown(&self, limit_ms: u32, promised: Vec<String>) -> AsyncTask<Shutdown> {
+        self.shared.begin_ending();
+        AsyncTask::new(Shutdown {
+            shared: self.shared.clone(),
+            limit: Duration::from_millis(limit_ms.into()),
+            promised,
+        })
+    }
+
+    /// Whether a capture runs or waits for its trigger, whoever started it. Never waits for the
+    /// engine.
+    #[napi]
+    pub fn capturing(&self) -> bool {
+        self.shared.is_capturing()
+    }
+
+    /// Whether a command is writing a file; [`Self::shutdown`] then takes as long as that does,
+    /// and the app is to say so instead of ending the process.
+    #[napi]
+    pub fn writing_files(&self) -> bool {
+        self.shared.is_writing_files()
+    }
+
+    /// The second step: saves those captures in `kept` in the working folder and resolves to
+    /// `{"kept":[…],"problems":[…]}`, the problems being captures that are lost.
+    #[napi]
+    pub fn keep_captures(&self) -> AsyncTask<KeepCaptures> {
+        AsyncTask::new(KeepCaptures { shared: self.shared.clone(), dir: self.work_dir.join("kept") })
     }
 
     /// The command API version, "major.minor".
@@ -162,6 +204,52 @@ impl LogicaEngine {
             events: self.events.clone(),
             timeout: Duration::from_millis(timeout_ms.into()),
         })
+    }
+}
+
+pub struct Shutdown {
+    shared: Arc<Shared>,
+    limit: Duration,
+    promised: Vec<String>,
+}
+
+fn failed(e: serde_json::Error) -> napi::Error {
+    napi::Error::from_reason(e.to_string())
+}
+
+impl Task for Shutdown {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> napi::Result<String> {
+        serde_json::to_string(&self.shared.shut_down(self.limit, &self.promised)).map_err(failed)
+    }
+
+    fn resolve(&mut self, _: Env, output: String) -> napi::Result<String> {
+        Ok(output)
+    }
+}
+
+pub struct KeepCaptures {
+    shared: Arc<Shared>,
+    dir: std::path::PathBuf,
+}
+
+impl Task for KeepCaptures {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> napi::Result<String> {
+        // the window's test of what is shown while a long capture is saved
+        let slow = std::env::var("LOGICA_TEST_SLOW_KEEP").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        if let Some(ms) = slow {
+            std::thread::sleep(Duration::from_millis(ms.min(10_000)));
+        }
+        serde_json::to_string(&self.shared.keep_captures(&self.dir)).map_err(failed)
+    }
+
+    fn resolve(&mut self, _: Env, output: String) -> napi::Result<String> {
+        Ok(output)
     }
 }
 

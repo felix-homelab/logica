@@ -9,25 +9,41 @@
 # thing wrong. Needs cargo and Icarus Verilog on the path. Run from the repository's root:
 #
 #   bash gateware/packer/sim/check_changes.sh           both; with "runs" or "faults" only those
+#   bash gateware/packer/sim/check_changes.sh wide      the same for the packer that sends 128 bits a
+#                                                       clock (rtl/wide_packer.v), with "runs" or "faults"
+#                                                       after it only those
+#
+# The wide packer also runs with a restart in the middle of a capture before each capture, and has
+# faults of its own: in the checksum, in its rows, and in how its slots cross the clocks.
 #
 # CHANGES_JOBS says how many run at a time (4). What it writes goes under target/packer-changes,
 # which git does not keep.
 set -e
+wide=0
+if [ "$1" = wide ]; then wide=1; shift; fi
 what=${1:-both}
 work=target/packer-changes
+[ "$wide" = 1 ] && work=target/packer-wide
 rm -rf "$work"
 mkdir -p "$work"
 packer=gateware/packer/rtl/changes_packer.v
+if [ "$wide" = 1 ]; then    # its parts in one file, for the faults
+    packer=$work/wide.v
+    cat gateware/packer/rtl/{changes_blocks,wide_sender,wide_packer}.v > "$packer"
+fi
 cargo build -q -j 4 -p logica-fnirsi-dla-protocol --example changes_vectors --example changes_check
 tools=target/debug/examples
 
 # (the last: 128 times the packer's `easy_from`, with words that say in stretches that the link keeps up)
 run() { # a name, the packer, the channels, the flush's bits, 1 for a FIFO without room for stretches
-    local name=$1 source=$2 channels=$3 flush=$4 room=$5 plain=${6:-} width=3 fold=0 said
+    # (r: with room, and a restart before each capture)
+    local name=$1 source=$2 channels=$3 flush=$4 room=$5 plain=${6:-} width=3 fold=0 restart=0 said
+    [ "$room" = r ] && restart=1 && room=0
     case $channels in 8) width=0 ;; 16) width=1 ;; 32) width=2 ;; 2) fold=1 ;; 1) fold=2 ;; esac
     mkdir -p "$work/$name"
     "$tools/changes_vectors" "$channels" "$flush" "$work/$name" ${plain:+"$plain"} > "$work/$name/held"
-    iverilog -g2005 -s changes_packer_tb -P changes_packer_tb.WIDTH=$width -P changes_packer_tb.FOLD=$fold \
+    iverilog -g2005 -s changes_packer_tb -P changes_packer_tb.WIDE="$wide" -P changes_packer_tb.RESTART=$restart \
+        -P changes_packer_tb.WIDTH=$width -P changes_packer_tb.FOLD=$fold \
         -P changes_packer_tb.ROOM="$room" -P changes_packer_tb.FLUSH_BITS="$flush" \
         -P changes_packer_tb.PLAIN_FROM="${plain:-1920}" -o "$work/$name/tb.vvp" \
         gateware/packer/sim/changes_packer_tb.v "$source" || { echo "FAIL: it does not compile"; return; }
@@ -50,6 +66,7 @@ runs=("4 12 0" "8 12 0" "16 12 0" "32 12 0" "2 12 0" "1 12 0" "8 17 0" "2 17 0"
       "4 12 1" "8 12 1" "16 12 1" "32 12 1" "2 12 1" "1 12 1"
       "4 12 0 512" "8 12 0 512" "16 12 0 1024" "32 12 0 256" "2 12 0 512" "1 12 0 128" "8 17 0 512"
       "4 12 1 512" "8 12 1 512" "32 12 1 512" "1 12 1 256" "8 12 0 1920")
+[ "$wide" = 1 ] && runs+=("4 12 r" "8 12 r" "16 12 r" "32 12 r" "2 12 r" "1 12 r")
 jobs=${CHANGES_JOBS:-4}
 if [ "$what" != faults ]; then
     for ((first = 0; first < ${#runs[@]}; first += jobs)); do
@@ -60,10 +77,13 @@ if [ "$what" != faults ]; then
         wait
         for ((at = first; at < first + jobs && at < ${#runs[@]}; at++)); do
             read -r channels flush room plain <<< "${runs[$at]}"
-            echo "$channels channels, a flush of 2^$flush clocks$([ "$room" = 1 ] && echo ", without room for stretches")${plain:+, plain from $plain groups while the link keeps up}:"
+            with="" passes=1
+            [ "$room" = 1 ] && with=", without room for stretches" passes=2
+            [ "$room" = r ] && with=", with restarts"
+            echo "$channels channels, a flush of 2^$flush clocks$with${plain:+, plain from $plain groups while the link keeps up}:"
             sed 's/^/    /' "$work/run$at.said"
             grep -q FAIL "$work/run$at.said" && exit 1
-            [ "$(grep -c PASS "$work/run$at.said")" = $((1 + room)) ] || exit 1
+            [ "$(grep -c PASS "$work/run$at.said")" = $passes ] || exit 1
         done
     done
     echo "PASS: all ${#runs[@]} runs"
@@ -91,7 +111,8 @@ found() {
 fault() {
     local text changed
     text=$(cat "$packer")
-    changed=${text//"$2"/"$3"}
+    # (perl: the Mac's bash takes half a minute to replace a text in a file of this size)
+    changed=$(from=$2 to=$3 perl -0pe 's/\Q$ENV{from}\E/$ENV{to}/g' "$packer")
     [ "$changed" != "$text" ] || { echo "FAIL: the fault \"$1\" is not in $packer any more"; exit 1; }
     printf '%s\n' "$changed" > "$work/fault$faults.v"
     echo "$1" > "$work/fault$faults.what"
@@ -124,6 +145,28 @@ fault "a link that never keeps up" "block_easy <= s3_easy" "block_easy <= 1'b0" 
 fault "a link that keeps up at a block's end" "block_easy && used" "s3_easy && used" "8 12 0 512"
 fault "a limit one step too low" "used[10:7] >= easy_from" "used[10:7] >= easy_from - 4'd1" "8 12 0 512"
 fault "a limit that is not reached at it" "used[10:7] >= easy_from" "used[10:7] > easy_from" "8 12 0 512"
-fault "a word that keeps the link's word of the one before" "s2_easy <= s1_easy" "s2_easy <= s3_easy" "8 12 0 512"
+fault "a word that keeps the link's word of the one before" "s2_easy <= s1_easy" "if (!s1_valid) s2_easy <= s1_easy" "8 12 0 512"
+if [ "$wide" = 1 ]; then
+    fault "a checksum that shifts a word too few" "crc32_row({96'd0, c_first ? 32'd0 : crc})" \
+        "crc32_row({64'd0, c_first ? 32'd0 : crc, 32'd0})" "8 12 0"
+    fault "a checksum with another start" "b_first ? BEFORE : b_before" "b_before" "8 12 0"
+    fault "a checksum without the row before's last word" "if (b_valid) b_before <= b_row[127:96]" \
+        "b_before <= 32'd0" "8 12 0"
+    fault "two rows swapped" "row = at - 6'd1" "row = (at - 6'd1) ^ 6'd1" "8 12 0"
+    fault "two words of a row swapped" "changes_at[0] == n / 2" "changes_at[0] != n / 2" "8 12 0"
+    fault "a slot freed as its block begins" "if (turn) sent" "if (reads && at == 6'd0) sent" "8 12 1"
+    fault "a slot sent before it is whole" "(made_seen[slot] ^ sent[slot]) && !turn" "!turn" "8 12 0"
+    fault "a slot filled before it is free" "new_block = needs_block && !slot_full[target]" \
+        "new_block = needs_block && (!slot_full[target] || words[7])" "8 12 1"
+    fault "a queue that runs over" "queued <= 5'd7" "queued <= 5'd11" "8 12 1"
+    fault "the slots not begun again after a capture" "slot <= last ? {SLOT_BITS{1'b0}} : slot + 1'b1" \
+        "slot <= slot + 1'b1" "8 12 0"
+    fault "the numbers not begun again after a capture" "number <= last ? 32'd0 : number + 32'd1" \
+        "number <= number + 32'd1" "8 12 0"
+    fault "the first word of changes from the wrong RAM" "|| a_second && i == 0" "" "8 12 0"
+    fault "a word too many of a block" "{row, i[1:0]} < used" "{row, i[1:0]} <= used" "8 12 0"
+    fault "a restart that drops no slot" "turn = restart ? due : reads" "turn = reads" "8 12 r"
+    fault "a restart that leaves the queue" "queued <= 5'd0;" "" "8 12 r"
+fi
 [ ${#started[@]} = 0 ] || found
 echo "PASS: every fault is found ($faults)"

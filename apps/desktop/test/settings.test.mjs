@@ -2,10 +2,10 @@
 // unique, and only capture files among the command-line arguments are opened.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULTS, filesIn, load, sanitize, save, withRecent } from '../src/main/settings.ts';
+import { DEFAULTS, filesIn, load, markListed, sanitize, save, unlistedKept, withRecent } from '../src/main/settings.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'logica-settings-'));
 
@@ -53,4 +53,17 @@ test('only capture files among the arguments are opened', () => {
     '/home/a/x.DEMO',
     'b.lacap',
   ]);
+});
+
+test('kept captures with a note are listed once, oldest first', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'logica-kept-'));
+  assert.deepEqual(unlistedKept(join(dir, 'none')), []);
+  // a.lacap is newer than b.lacap; c.lacap was listed before; d's capture never arrived
+  for (const f of ['a.lacap', 'a.lacap.unlisted', 'b.lacap', 'b.lacap.unlisted', 'c.lacap', 'd.lacap.unlisted']) writeFileSync(join(dir, f), '');
+  utimesSync(join(dir, 'b.lacap'), 1000, 1000);
+  const found = unlistedKept(dir);
+  assert.deepEqual(found, [join(dir, 'b.lacap'), join(dir, 'a.lacap')]);
+  markListed(found);
+  assert.deepEqual(unlistedKept(dir), []);
+  assert.deepEqual(readdirSync(dir).sort(), ['a.lacap', 'b.lacap', 'c.lacap', 'd.lacap.unlisted']);
 });

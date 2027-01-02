@@ -1,7 +1,7 @@
 // The app's settings (docs/development/ui.md: the settings): a JSON file in the data folder, read once and
 // written on every change. Unknown or broken values fall back to the defaults.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 export interface Settings {
   theme: 'system' | 'light' | 'dark';
@@ -58,6 +58,28 @@ export function save(path: string, s: Settings): void {
 /** The recent list with `file` first. */
 export function withRecent(s: Settings, file: string): Settings {
   return { ...s, recent: [file, ...s.recent.filter((r) => r !== file)].slice(0, MAX_RECENT) };
+}
+
+/** The note the engine leaves beside a capture it kept, until the app has listed it under Recent. */
+const UNLISTED = '.unlisted';
+
+/** The captures in `dir` that are kept and not listed yet, oldest first. */
+export function unlistedKept(dir: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((n) => n.endsWith(UNLISTED))
+    .map((n) => join(dir, n.slice(0, -UNLISTED.length)))
+    .filter((f) => existsSync(f))
+    .sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs);
+}
+
+export function markListed(files: string[]): void {
+  for (const f of files) rmSync(f + UNLISTED, { force: true });
 }
 
 /** Capture files among command-line arguments (file associations, `logica open`). */

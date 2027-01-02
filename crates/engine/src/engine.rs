@@ -22,13 +22,14 @@ use logica_protocols::protocol::Protocol;
 
 use crate::commands::spec;
 use crate::contract::{Actor, CommandError, ErrorCode, Event, HistoryEntry, Invocation, LimitStage, Undo};
+use crate::gaps::Gaps;
 use crate::guard::{Allowance, GuardConfig, Meter, Stage, Watch};
 use crate::intake::News;
 use crate::state::Capture;
 
 /// How long a poll takes in device data at least, if there is any. It takes in for as long again
 /// as commands have run since ([`Away`]), so that what the device brings catches up.
-const POLL_BUDGET: Duration = Duration::from_millis(25);
+pub(crate) const POLL_BUDGET: Duration = Duration::from_millis(25);
 
 /// The longest a poll takes in device data, so that a device faster than this computer does not
 /// keep commands waiting for good (the stop among them).
@@ -183,6 +184,8 @@ pub struct OpenDevice {
     pub outputs: Vec<Output>,
     /// Where output settings go while a capture holds the device.
     pub output_queue: Option<OutputQueue>,
+    /// The inputs the analyser holds HIGH (`cmd::held`); `None` when the device cannot tell.
+    pub held: Option<Vec<u32>>,
 }
 
 /// How long the end of a capture waits for its decoders. Those that need longer go on with every
@@ -220,7 +223,7 @@ pub struct Running {
     pub title: String,
     pub source: Source,
     pub stop: StopSignal,
-    pub handle: JoinHandle<RunResult>,
+    pub handle: JoinHandle<HandedBack>,
     pub(crate) intake: crate::intake::Handle,
     /// Samples asked for, for the progress fraction.
     pub samples: Sample,
@@ -240,10 +243,18 @@ pub struct Running {
     pub limit: Option<LimitReached>,
     /// A ring capture: how much of the newest part it keeps.
     pub(crate) keep: Option<crate::cmd::devices::CaptureKeep>,
+    /// The view the capture was given when it began, or by an undo back to it, as `(from, to)`.
+    /// If it still has it when it ends, nobody has set one, and it then shows all that is kept.
+    pub(crate) opened: Option<(Sample, Sample)>,
+    /// Counts the capture in [`Engine::underway`] until this is dropped.
+    pub(crate) _underway: crate::end::Counted,
 }
 
 /// The devices back, by id, and how the capture went.
 pub type RunResult = (Vec<(String, Box<dyn Device>)>, Result<RunOutcome, String>);
+/// What a capture's thread ends with: the devices it has set aside for the engine to take back,
+/// by id, and how the capture went.
+pub type HandedBack = (Vec<String>, Result<RunOutcome, String>);
 
 /// How many history entries the engine keeps; older ones can no longer be undone.
 pub const HISTORY_LIMIT: usize = 10_000;
@@ -279,6 +290,42 @@ pub struct Engine {
     pub(crate) meter: Arc<Meter>,
     revision: u64,
     next_id: u64,
+    /// Set once the program quits ([`Engine::shut_down`]).
+    pub(crate) ending: crate::end::Ending,
+    pub(crate) underway: crate::end::Underway,
+    /// Captures to keep because it quits.
+    pub(crate) quit_ended: Vec<String>,
+    /// The ring captures, whose working file is several files.
+    pub(crate) rings: BTreeSet<String>,
+}
+
+/// What begins the technical part of why a capture failed, which comes last, for reports.
+const DETAIL: &str = " Detail: ";
+
+/// `why` a capture ended after its device was unplugged, with what the driver said as the detail.
+fn unplugged_during(why: &str) -> String {
+    let detail = why.split_once(DETAIL).map_or(why, |(_, detail)| detail).trim_end().trim_end_matches('.');
+    // in the middle of a line now, so an article loses its capital
+    let lower = detail.starts_with("The ") || detail.starts_with("A ");
+    let (first, rest) = detail.split_at(usize::from(lower));
+    format!("The analyser was unplugged.{DETAIL}{}{rest}.", first.to_ascii_lowercase())
+}
+
+/// Why a capture failed, as the person reads it: `why`, then that the data is kept when some is
+/// (`kept`), then the detail.
+fn failure_said(why: &str, kept: bool) -> String {
+    let (said, detail) = match why.find(DETAIL) {
+        Some(at) => why.split_at(at),
+        None => (why, ""),
+    };
+    let mut said = said.trim().to_string();
+    if !said.ends_with(['.', '!', '?']) {
+        said.push('.');
+    }
+    if kept {
+        said.push_str(" What was captured until then is kept.");
+    }
+    said + detail
 }
 
 /// Why a capture failed, and why its device is disconnected, after its driver panicked. With
@@ -311,6 +358,9 @@ impl Engine {
         if cfg.usb {
             drivers.push(Box::new(logica_fnirsi_dla::FnirsiDlaEngineDriver));
         }
+        if let Some(dir) = &cfg.data_dir {
+            crate::cmd::files::clear_unfinished(&dir.join("kept"));
+        }
         Engine {
             cfg,
             registry: logica_protocols::registry(),
@@ -333,6 +383,10 @@ impl Engine {
             meter: Arc::default(),
             revision: 0,
             next_id: 1,
+            ending: Default::default(),
+            underway: Default::default(),
+            quit_ended: Vec::new(),
+            rings: BTreeSet::new(),
         }
     }
 
@@ -408,6 +462,18 @@ impl Engine {
         Ok(self.captures.get_mut(id).expect("checked above"))
     }
 
+    /// The view of a running capture that nobody has set (see [`Running::opened`]).
+    pub(crate) fn opened_view(&self, capture: &str) -> Option<(Sample, Sample)> {
+        self.running.iter().find(|r| r.capture == capture)?.opened
+    }
+
+    /// Makes `range` that view, if the capture is running.
+    pub(crate) fn set_opened_view(&mut self, capture: &str, range: (Sample, Sample)) {
+        if let Some(r) = self.running.iter_mut().find(|r| r.capture == capture) {
+            r.opened = Some(range);
+        }
+    }
+
     /// What decodes of `c` may take of the memory for everything decoded.
     pub(crate) fn allowance(&self, c: &Capture) -> Allowance {
         Allowance {
@@ -464,6 +530,7 @@ impl Engine {
                 groups: BTreeMap::new(),
                 hidden: Default::default(),
                 whole_packets: None,
+                gaps: Default::default(),
                 // a capture from a device exists nowhere else; an opened file is on disk
                 unsaved,
             },
@@ -798,6 +865,12 @@ impl Engine {
         }
     }
 
+    /// What the device said it lost of `capture` so far, also while it runs. Not every device can
+    /// tell, and a file does not hold it: a capture opened from one has none here, only its notes.
+    pub fn gaps(&self, capture: &str) -> Option<&Gaps> {
+        self.captures.get(capture).map(|c| &c.gaps)
+    }
+
     /// Whether a capture is running.
     pub fn is_capturing(&self) -> bool {
         !self.running.is_empty()
@@ -811,7 +884,7 @@ impl Engine {
 
     /// Brings `r`'s capture up to what its intake has: the news, waiting up to `wait` for some,
     /// then the newest view, the live decoders and the progress.
-    fn pump(&mut self, r: &mut Running, wait: Duration) {
+    pub(crate) fn pump(&mut self, r: &mut Running, wait: Duration) {
         let mut wait = wait;
         while !r.ended
             && let Some(n) = r.intake.next(wait)
@@ -838,7 +911,8 @@ impl Engine {
             }
             (News::Note(n), Some(c)) => c.meta.notes.push(n),
             (News::Trigger(at), Some(c)) => c.meta.trigger = Some(at),
-            (News::Note(_) | News::Trigger(_), None) => {}
+            (News::Gap { at, samples }, Some(c)) => c.gaps.add(at, samples),
+            (News::Note(_) | News::Trigger(_) | News::Gap { .. }, None) => {}
             (News::Failed(why), _) => r.failed = Some(why),
             (News::Limit { reached, amount, threshold }, _) if r.limit.is_none() => {
                 r.limit = Some(reached.clone());
@@ -900,6 +974,7 @@ impl Engine {
             meta.notes.push(Note { level: NoteLevel::Info, message: k.describe() });
         }
         self.add_capture(r.capture.clone(), meta, store, None, false);
+        r.opened = self.captures.get(&r.capture).map(|c| (c.view.from, c.view.to));
         if let (Some(k), Ok(c)) = (&r.keep, self.capture_mut(&r.capture)) {
             let on = k.whole_packets.unwrap_or(false);
             c.whole_packets = Some(crate::starts::WholePackets { on, starts: Vec::new() });
@@ -961,6 +1036,7 @@ impl Engine {
             return;
         }
         r.intake.keep_from(first);
+        c.gaps.drop_before(first);
         let mut shifted = Vec::new();
         for (id, d) in &mut c.decoders {
             shifted.push((id.clone(), d.drop_before(first)));
@@ -1106,11 +1182,13 @@ impl Engine {
         self.ring(&r, true);
         let rest = Rest { capture: r.capture.clone(), slice: r.slice };
         // a panic took the devices with it: their handles never come back
-        let (devices, result) = r.handle.join().unwrap_or_else(|_| {
+        let (back, result) = r.handle.join().unwrap_or_else(|_| {
             let outputs = r.devices.iter().filter_map(|id| self.devices.get(id));
             let outputs = outputs.map(|d| d.outputs.len()).sum();
             (Vec::new(), Err(driver_lost(outputs)))
         });
+        let devices: Vec<(String, Box<dyn Device>)> =
+            back.into_iter().filter_map(|id| self.ending.take(&id).map(|d| (id, d))).collect();
         for id in &r.devices {
             if !devices.iter().any(|(d, _)| d == id)
                 && let Some(d) = self.devices.remove(id)
@@ -1129,14 +1207,7 @@ impl Engine {
         if let Err(why) = &mut result {
             let gone = r.devices.iter().filter(|id| crate::cmd::devices::drop_gone(self, id)).count();
             if gone > 0 {
-                *why = if r.begun {
-                    format!(
-                        "The analyser was unplugged. What was captured until then is kept. ({})",
-                        why.trim_end().trim_end_matches('.')
-                    )
-                } else {
-                    crate::cmd::devices::UNPLUGGED.into()
-                };
+                *why = if r.begun { unplugged_during(why) } else { crate::cmd::devices::UNPLUGGED.into() };
             }
         }
         if !r.begun {
@@ -1146,17 +1217,35 @@ impl Engine {
             self.changed();
             return Some(why);
         }
+        if self.ending.began() {
+            self.quit_ended.push(r.capture.clone());
+        }
         match result {
             Ok(outcome) => {
                 let failed = r.failed.clone();
                 self.end_live(rest, wait, Some(outcome.samples), outcome.stopped, failed, r.limit.clone());
+                self.show_whole(&r.capture, r.opened);
+                // after the capture is said to be done, as a look takes a moment
+                crate::cmd::held::after_capture(self, &r.capture, &r.devices);
             }
             Err(e) => {
                 let failed = Some(r.failed.clone().unwrap_or(e));
-                self.end_live(rest, wait, None, true, failed, r.limit.clone())
+                self.end_live(rest, wait, None, true, failed, r.limit.clone());
+                self.show_whole(&r.capture, r.opened);
             }
         }
         None
+    }
+
+    /// Shows all that is kept of a capture that ended with the view it was `opened` with: it began
+    /// before there was data to show, or with only the first of it.
+    fn show_whole(&mut self, capture: &str, opened: Option<(Sample, Sample)>) {
+        if let Some(c) = self.captures.get_mut(capture)
+            && opened == Some((c.view.from, c.view.to))
+        {
+            c.view.from = c.store.first_sample();
+            c.view.to = c.store.sample_count();
+        }
     }
 
     /// Ends a capture that began: the store is finished at its end and the state says whether it is
@@ -1180,6 +1269,8 @@ impl Engine {
         };
         let have = c.store.sample_count();
         let end = if failed.is_some() { have } else { samples.unwrap_or(have).max(have) };
+        // said here and nowhere else, as only here it is known whether anything is kept
+        let failed = failed.map(|why| failure_said(&why, end > 0));
         // a channel that ran ahead of the others when the capture failed is cut back to where
         // they all end, so the capture is finished, readable and saveable
         if let Err(e) = c.store.finish_cut(end) {
@@ -1209,9 +1300,7 @@ impl Engine {
         if let Some(why) = &failed {
             c.meta.notes.push(Note {
                 level: NoteLevel::Warning,
-                message: format!(
-                    "The capture failed after {end} samples: {why} What arrived until then is kept."
-                ),
+                message: format!("The capture failed after {end} samples: {why}"),
             });
         } else if let Some(l) = &limit {
             c.meta.notes.push(Note { level: NoteLevel::Warning, message: l.message.clone() });
@@ -1278,6 +1367,43 @@ impl Engine {
             self.emit(Event::LeaseChanged { device: d, holder: None });
         }
         self.changed();
+    }
+}
+
+#[cfg(test)]
+mod why_a_capture_failed {
+    use super::{failure_said, unplugged_during};
+
+    const STREAM: &str = "The stream failed after 2,367,488 bytes (the USB read failed).";
+
+    #[test]
+    fn an_unplugged_analyser_is_said_plainly_with_the_driver_last() {
+        assert_eq!(
+            failure_said(&unplugged_during(STREAM), true),
+            "The analyser was unplugged. What was captured until then is kept. Detail: the stream failed \
+             after 2,367,488 bytes (the USB read failed)."
+        );
+        assert_eq!(
+            failure_said(&unplugged_during(STREAM), false),
+            "The analyser was unplugged. Detail: the stream failed after 2,367,488 bytes (the USB read \
+             failed)."
+        );
+        // only an article loses its capital, and a detail of the driver's own stays the one detail
+        assert_eq!(unplugged_during("USB gone"), "The analyser was unplugged. Detail: USB gone.");
+        assert_eq!(
+            unplugged_during("The computer slept. Detail: A stall."),
+            "The analyser was unplugged. Detail: a stall."
+        );
+    }
+
+    #[test]
+    fn kept_is_said_only_when_something_is_and_before_the_detail() {
+        assert_eq!(failure_said("no end", false), "no end.");
+        assert_eq!(failure_said("It ended.", true), "It ended. What was captured until then is kept.");
+        assert_eq!(
+            failure_said("It ended. Detail: a stall.", true),
+            "It ended. What was captured until then is kept. Detail: a stall."
+        );
     }
 }
 
