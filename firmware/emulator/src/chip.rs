@@ -95,6 +95,9 @@ const LINK_READY: u32 = 1 << 0;
 const TERMINATION: u32 = 1 << 10;
 /// A flag that no source names and the analyser sets.
 const UNNAMED: u32 = 1 << 16;
+const HOT_RESET: u32 = 1 << 15;
+/// At this packet of a relay the link is reset or set up again.
+const RESET_AT: u64 = 2000;
 
 /// The flash controller's word that was read last: here always the factory block's.
 const FLASH_WORD: usize = 0x1014;
@@ -128,6 +131,16 @@ const BEFORE_SILENCE: u32 = 20;
 /// The HSPI block's status of the last frame.
 const WRONG_CRC: u8 = 2;
 const WRONG_NUMBER: u8 = 4;
+/// How the link drops a relay without the computer asking. It then sets the device up again and
+/// reads no more.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Reset {
+    /// A hot reset, then the configuration. A warm reset is not modelled.
+    Hot,
+    /// The configuration alone.
+    SetUp,
+}
+
 /// What the stream's endpoint answers with when it is halted.
 const STALLED: u32 = 2;
 
@@ -171,6 +184,8 @@ pub struct Setup {
     pub both_ask: Option<u32>,
     /// The computer falls silent after the first command that set the outputs.
     pub silent: Option<Silent>,
+    /// The link drops the relay once it has run for a while.
+    pub reset: Option<Reset>,
     /// Which frame of the relay, from 0, comes with a wrong CRC. The run then ends when the host has
     /// found the stream's endpoint halted and asked why.
     pub damaged: Option<u64>,
@@ -351,6 +366,9 @@ impl Chip {
     }
 
     pub fn is_done(&self) -> bool {
+        if self.setup.reset.is_some() {
+            return self.seen.stopped_after.is_some();
+        }
         // with no output on, there is nothing to wait for but the capture's end, or its not ending
         if self.setup.outputs_in.is_none() {
             match self.setup.silent {
@@ -488,6 +506,16 @@ impl Chip {
             }
             Happens::BurstTaken => {
                 self.heard = self.cycles;
+                if let Some(reset) = self.setup.reset
+                    && self.taken >= RESET_AT
+                {
+                    if reset == Reset::Hot {
+                        self.link_flags |= HOT_RESET;
+                    }
+                    // SET_CONFIGURATION, and no burst is read from here on
+                    self.plan(240_000, Happens::Request(2));
+                    return;
+                }
                 self.seen.late += u32::from(self.is_silent() && self.setup.silent == Some(Silent::Slow));
                 self.until_silent = self.until_silent.map(|left| left.saturating_sub(1));
                 let mut taken = self.burst;

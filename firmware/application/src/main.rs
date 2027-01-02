@@ -188,7 +188,7 @@ mod image {
                 if port.take_orphaned() {
                     commands.relay_left(chip);
                 }
-                if port.take_halted() {
+                if port.take_halted(false) {
                     commands.relay_halted(chip);
                 }
                 if taking.took(port.stream_taken(), port.gave_up()) {
@@ -230,7 +230,7 @@ mod image {
             commands.set_link(LINK_USB2);
             // the relay has the block: it ends first
             port.stop_stream();
-            if port.take_halted() {
+            if port.take_halted(true) {
                 commands.relay_halted(chip);
             }
             commands.host_left();

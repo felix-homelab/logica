@@ -363,7 +363,9 @@ with an empty factory block: it must answer and drive none of the MCU's port pin
 on, the outputs must begin to go off 5 s after the computer's last word, whether the relay runs or
 waits for a trigger, and stay on for a computer that takes each burst 1.9 s late. With no output
 on, a computer that stops taking the stream must have the design told to stop 2 s later, and one
-that falls silent while there is nothing to send must not. CI runs it on every image. It is there because the relay once lost a tenth of its rate while every unit test
+that falls silent while there is nothing to send must not. After a hot reset and after a new
+configuration in the middle of a relay the design must be told to stop at once; a warm reset is
+not modelled. CI runs it on every image. It is there because the relay once lost a tenth of its rate while every unit test
 passed ([#356](https://github.com/felix-homelab/logica/issues/356)): each function was right, and
 the loop around them was too slow.
 
@@ -1282,6 +1284,17 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
   | A burst is ready and the computer takes none of it | halted and stopped after 2 s | The stream's give-up since 0.1.0, unchanged, so no capture that lasted before ends now |
   | Nothing to send: a trigger not met, or a burst of a slow stream not yet full | goes on, however long | A computer that sleeps or a stopped program looks like one that is gone |
   | A frame was lost, or "all outputs off" is due | halted as before, and now stopped | The capture was over already |
+  | A hot or warm reset of the link, the device set up again, or the link left for USB 2 | the relay ends as before, and the design is now stopped | The capture was over already |
+
+  Recovery of the link (U0, Recovery, U0) is none of these: the relay stays. A halt the computer
+  clears is how it stops its own stream, and the firmware adds no stop to it. After a reset the
+  stop waits until the computer has set the device up again, or the stay on USB 3 is over: before
+  that the link trains, and a design that takes no frame would hold the loop for 10 ms each time.
+  No command arrives before the setup, so the stop never overtakes the start of the next capture.
+
+  **A stop that is not taken is sent once more**, at once. The block has just been switched off
+  and on, which can be what lets the second one through, and after this nobody else sends one. A
+  design that takes neither does not receive, and a third try would not change that.
 
   **Why 2 s.** The firmware sees a pause only once the computer has used up the reads it has
   waiting (`READS_WAITING` in the driver): 256 of one burst each on macOS, 4 of up to 1 MiB or
@@ -1304,8 +1317,7 @@ On a DLA-32 Plus at a USB 3 port of a Windows computer, with `dla_fw usb3 try`:
 
   A driver that comes back after a give-up finds the stream endpoint halted: its read fails, it
   does not hang, and the next stream starts after it clears the halt, as Logica 0.4.0 and 0.5.0
-  do before each one. It is told no more of the reason than that. A link reset ends a relay
-  without telling the design, as before.
+  do before each one. It is told no more of the reason than that.
 - **Open:** with bursts of sixteen, two of about ten runs of 512 MB ended with the computer
   reporting a failed transfer, at a place where the firmware had noted nothing unusual.
   With bursts of four this was not seen. The pattern comes from memory; nothing is sampled

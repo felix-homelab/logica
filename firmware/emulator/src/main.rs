@@ -12,7 +12,7 @@ mod cpu;
 
 use std::process::ExitCode;
 
-use chip::{BURST_PACKETS, CYCLES_PER_US, Chip, IMAGE, MovesFirst, Seen, Setup, Silent};
+use chip::{BURST_PACKETS, CYCLES_PER_US, Chip, IMAGE, MovesFirst, Reset, Seen, Setup, Silent};
 use cpu::Cpu;
 
 /// Frames at 400 MB/s, as fast as the link from the FPGA gives them, and at 256 MB/s.
@@ -59,6 +59,8 @@ enum Holds {
     StaysOn,
     /// The relay is given up in time, and the design is told to stop.
     Stops,
+    /// The design is told to stop as soon as the computer has set the device up again.
+    Reset,
     /// A relay with nothing to send goes on, however long the computer says nothing.
     GoesOn,
     /// The relay ends with a halted endpoint after the whole bursts from before the damaged frame,
@@ -82,6 +84,7 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
         deaf: false,
         both_ask: None,
         silent: None,
+        reset: None,
         damaged: None,
         again: None,
         turns: false,
@@ -149,6 +152,8 @@ fn runs() -> Vec<(&'static str, Setup, Holds)> {
             Setup { ask_every: Some(7), silent: Some(Silent::Waiting), ..relay },
             Holds::GoesOn,
         ),
+        ("relay, a hot reset of the link", Setup { reset: Some(Reset::Hot), ..relay }, Holds::Reset),
+        ("relay, the device set up again", Setup { reset: Some(Reset::SetUp), ..relay }, Holds::Reset),
         ("test stream", stream, Holds::ShortPath),
         ("test stream beside commands", Setup { ask_every: Some(7), ..stream }, Holds::Ends),
         // one that comes damaged as the first, the last and in the middle of a burst
@@ -259,6 +264,7 @@ fn fault(seen: &Seen, setup: &Setup, holds: &Holds) -> Option<String> {
         | Holds::StaysOn
         | Holds::Stops
         | Holds::GoesOn
+        | Holds::Reset
             if !seen.drove =>
         {
             Some("it drove no pin, so it did not switch the FPGA on".to_string())
@@ -285,6 +291,10 @@ fn fault(seen: &Seen, setup: &Setup, holds: &Holds) -> Option<String> {
             if seen.stopped_after.is_none_or(|at| !STOP_AFTER_MS.contains(&(at / CYCLES_PER_US / 1000))) =>
         {
             Some("the design was not told to stop 2 s after the computer took the last".to_string())
+        }
+        // long before the 2 s after which a stream that is not taken is given up
+        Holds::Reset if seen.stopped_after.is_none_or(|at| at / CYCLES_PER_US / 1000 > 100) => {
+            Some("the design was not told to stop when the link dropped the relay".to_string())
         }
         Holds::GoesOn if seen.stops != 0 => Some("it ended a capture that only waits".to_string()),
         Holds::GivesUp if seen.answered != 1 => Some("the frame that did not go got no reply".to_string()),
