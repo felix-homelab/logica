@@ -114,3 +114,10 @@ On 2026-12-29 an AI agent (Claude) wrote the build for the DLA-16 Plus (`dla16/`
 and which pin of a pair is sampled are facts from the open firmware project credited there (MIT); no
 line of its code or constraints was opened for this or copied. Which bank a pin is in comes from our own
 readout of a DLA-32 Plus, in the same document.
+
+On 2027-01-02 an AI agent (Claude) wrote the release of held inputs (`rtl/pin_release.v`,
+`rtl/input_release.v`, `constraints/input_release.fdc`, #449) from our own sources and measurements. It read
+in the suite's library on the build server what the FPGA's own oscillator is called, its ports, its divider
+and its 400 MHz (`GTP_OSC_E1`), and took the names of the pin settings from the suite's messages. Nothing was
+copied; the model in `sim/input_release_tb.v` is our own. The datasheet DS02001 of the FPGA was read for the
+pins' leakage.
