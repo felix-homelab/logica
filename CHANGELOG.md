@@ -14,7 +14,7 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
   Logica looks when connecting, and after a capture where that could have changed. The new commands
   `device.checkInputs` and `device.reload` (MCP: `device` with `check_inputs` and `reload`) look on
   request and load the FPGA anew, which frees the inputs whose wires are off or LOW and switches
-  every output off. FNIRSI's firmware is not affected. (#PR)
+  every output off. FNIRSI's firmware is not affected. (#516)
 
 ### Fixed
 
