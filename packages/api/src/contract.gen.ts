@@ -1076,6 +1076,11 @@ front?: (string | null)
  */
 selection?: ([number, number] | null)
 to?: (number | null)
+/**
+ * Show all that is kept of the capture; `from` and `to` override it. A running capture given
+ * this view still shows all of it when it ends. The undo of a view set while capturing uses it.
+ */
+whole?: boolean
 }
 export interface WaveformIn {
 /**
