@@ -13,7 +13,7 @@ use logica_formats::{self as import, StoreTarget};
 
 use crate::contract::{CommandError, ErrorCode};
 use crate::engine::{Ctx, Done, Engine, err};
-use crate::state::{CaptureSummary, SavedSession};
+use crate::state::{Capture, CaptureSummary, SavedSession};
 
 use super::{Nothing, inv, out};
 
@@ -233,6 +233,112 @@ pub struct FileSaveOut {
     pub bytes: u64,
 }
 
+/// What a saved capture holds besides its data.
+fn saved_session(c: &Capture) -> serde_json::Value {
+    out(&SavedSession {
+        decoders: c.decoders.iter().map(|(id, d)| (id.clone(), d.config.clone())).collect(),
+        analog: c.analog.iter().map(|(id, a)| (id.clone(), a.config.clone())).collect(),
+        markers: c.markers.values().cloned().collect(),
+        groups: c.groups.clone(),
+        hidden: c.hidden.iter().copied().collect(),
+        whole_packets: c.whole_packets.clone(),
+    })
+}
+
+/// A file name in `dir` from a title that is not taken yet: a later start counts its captures
+/// from 1 again.
+fn free_name(dir: &Path, title: &str) -> PathBuf {
+    let name: String = title
+        .chars()
+        .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '-' } else { c })
+        .take(60)
+        .collect();
+    let name = name.trim().trim_matches('.');
+    let name = if name.is_empty() { "Capture" } else { name };
+    let mut path = dir.join(format!("{name}.lacap"));
+    let mut n = 1;
+    while path.exists() {
+        n += 1;
+        path = dir.join(format!("{name} ({n}).lacap"));
+    }
+    path
+}
+
+/// Removes what a copy that was cut off left in `kept`: only files under the name we give an
+/// unfinished one.
+pub(crate) fn clear_unfinished(kept: &Path) {
+    for entry in std::fs::read_dir(kept).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(".keeping-") && name.ends_with(".partial") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Saves a capture into `dir` because the program quits. Its working file is completed and moved
+/// there, which writes little however long the capture is. A ring capture's working file is
+/// several files, so it is copied, under another name until the copy is complete. A note beside
+/// the file, `<name>.unlisted`, tells the app that it has yet to list it under Recent.
+pub(crate) fn keep(e: &mut Engine, capture: &str, dir: &Path) -> Result<PathBuf, String> {
+    let c = e.captures.get(capture).ok_or_else(|| format!("{capture} is gone, so it was not kept."))?;
+    let fail = |why: String| format!("{} could not be kept: {why}", c.meta.title);
+    if !c.store.is_finished() {
+        return Err(fail("its data was not completed.".into()));
+    }
+    let work = e.cfg.data_dir.as_ref().map(|d| d.join(format!("{capture}.lacap")));
+    let work = work.ok_or_else(|| fail("there is no working folder.".into()))?;
+    std::fs::create_dir_all(dir).map_err(|x| fail(x.to_string()))?;
+    let target = free_name(dir, &c.meta.title);
+    let file = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let note = dir.join(format!("{file}.unlisted"));
+    let session = saved_session(c);
+    let (complete, partial) = if e.rings.contains(capture) {
+        let partial = dir.join(format!(".keeping-{file}.partial"));
+        let f = StdFile::create(&partial).map_err(|x| fail(x.to_string()))?;
+        if let Err(x) = lacap::save_as(&c.store, &c.meta, &session, &f) {
+            drop(f);
+            let _ = std::fs::remove_file(&partial);
+            return Err(fail(x.to_string()));
+        }
+        (partial.clone(), Some(partial))
+    } else {
+        lacap::save(&c.store, &c.meta, &session).map_err(|x| fail(x.to_string()))?;
+        (work.clone(), None)
+    };
+    // the note first: the file is never there without it
+    let moved = std::fs::write(&note, b"").and_then(|()| std::fs::rename(&complete, &target));
+    if let Err(x) = moved {
+        let _ = std::fs::remove_file(&note);
+        if let Some(partial) = partial {
+            let _ = std::fs::remove_file(partial);
+        }
+        return Err(fail(x.to_string()));
+    }
+    if e.rings.contains(capture) {
+        // kept as a copy: its working files, as large as the copy, have done their work
+        remove_segments(&work);
+    }
+    Ok(target)
+}
+
+/// Removes a ring capture's working file and its segments, `c1.lacap`, `c1.lacap.1` and on.
+fn remove_segments(work: &Path) {
+    let (Some(dir), Some(name)) = (work.parent(), work.file_name()) else { return };
+    let prefix = format!("{}.", name.to_string_lossy());
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let other = entry.file_name();
+        let segment = other
+            .to_str()
+            .and_then(|n| n.strip_prefix(&prefix))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if segment {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let _ = std::fs::remove_file(work);
+}
+
 pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, CommandError> {
     let c = e.capture(&i.capture)?;
     if c.meta.state == logica_core::capture::CaptureState::Capturing {
@@ -264,15 +370,7 @@ pub(crate) fn save(e: &mut Engine, _: &Ctx, i: FileSaveIn) -> Result<Done, Comma
             "Captures are saved as .lacap; exporting to .sr, VCD or CSV comes in milestone M5.",
         ));
     }
-    let session = SavedSession {
-        decoders: c.decoders.iter().map(|(id, d)| (id.clone(), d.config.clone())).collect(),
-        analog: c.analog.iter().map(|(id, a)| (id.clone(), a.config.clone())).collect(),
-        markers: c.markers.values().cloned().collect(),
-        groups: c.groups.clone(),
-        hidden: c.hidden.iter().copied().collect(),
-        whole_packets: c.whole_packets.clone(),
-    };
-    let session = out(&session);
+    let session = saved_session(c);
     let fail = |x: lacap::LacapError| {
         err(ErrorCode::Failed, format!("{} could not be saved: {x}", target.display()))
     };

@@ -31,7 +31,8 @@ Done when: <checks that must pass; tests that must exist>
 Standing rules: read CLAUDE.md first. Never push to main, force-push, delete a remote branch or
   tag. Header at most 72 characters, measured. Noreply git identity. CHANGELOG entry or
   no-changelog. No vendor material, no FNIRSI captures, no bitstreams. Never touch USB devices,
-  bootloader or PWM outputs unless this brief says so.
+  bootloader or PWM outputs unless this brief says so. Server builds and simulations go into the
+  pds-build project felix-homelab/logica, nothing into felix-homelab/logica-ci.
 Limits: -j 4; delete target at the end; do not wait on CI, watch it in the background.
 Report: at most 150 words: what changed (file paths), what was verified by tests / by eye / could
   not run, the PR number, anything left open.

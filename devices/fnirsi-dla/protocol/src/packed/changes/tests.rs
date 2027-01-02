@@ -2,7 +2,8 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use super::super::{
-    Decoder, PackedError, StreamCheck, StreamWrong, folded_pattern, holds_changes, holds_runs, period_pattern,
+    Ahead, Decoder, Frame, Framer, Item, PackedError, Sequencer, StartRule, StreamCheck, StreamWrong,
+    block_to_bytes, crc32, folded_pattern, holds_changes, holds_runs, period_pattern,
 };
 use super::*;
 
@@ -724,4 +725,97 @@ fn the_check_of_the_pattern_reads_blocks_of_changes_when_told() {
         let found = pack((width, times), &wrong, u64::MAX).iter().find_map(|block| told.take(block).err());
         assert!(matches!(found, Some(StreamWrong::Sample { .. })), "{found:?}");
     }
+}
+
+/// What the sequencer gives of `blocks` as whole words again: the words it hands over as they are,
+/// and the runs of the rest put back together. Also how many blocks came each way.
+fn taken_as_words(mode: (Width, u32), blocks: &[Block], ahead_of_time: bool) -> (Vec<u32>, usize, usize) {
+    let mut framer = Framer::new();
+    let mut frames = Vec::new();
+    for block in blocks {
+        framer.push(&block_to_bytes(block), &mut |frame| frames.push(frame));
+    }
+    let mut sequencer = Sequencer::with_start(mode.0, StartRule::FromZero).reading_changes(true);
+    let (bits, mut words) = (mode.0.bits(), Vec::new());
+    let (mut as_words, mut as_runs) = (0, 0);
+    let mut ahead = Ahead::new();
+    for frame in &frames {
+        let read = match frame {
+            Frame::Block(block) if ahead_of_time && holds_changes(block) => {
+                ahead.read(block, mode.0);
+                Some(&ahead)
+            }
+            _ => None,
+        };
+        let (before, mut runs) = (words.len(), Vec::new());
+        let mut out = |item| {
+            if let Item::Run(run) = item {
+                runs.push(run);
+            }
+        };
+        sequencer.frame_ahead(frame, read, &mut words, &mut out).unwrap();
+        if words.len() > before {
+            assert!(runs.is_empty(), "a block comes one way");
+            as_words += 1;
+            continue;
+        }
+        as_runs += 1;
+        let (mut word, mut filled) = (0, 0);
+        for run in runs {
+            for _ in 0..run.count {
+                word |= run.value << filled;
+                filled += bits;
+                if filled == 32 {
+                    words.push(word);
+                    (word, filled) = (0, 0);
+                }
+            }
+        }
+        assert_eq!(filled, 0);
+    }
+    (words, as_words, as_runs)
+}
+
+#[test]
+fn a_block_taken_as_words_holds_what_its_runs_do() {
+    for mode in MODES {
+        // stretches of every kind, then blocks that stand still but for a change now and then
+        let mut words = mixed(60_000, 3);
+        let sparse = words_with((mode.0, mode.1), &vec![(40, 1); 600]);
+        let last = words[words.len() - 1] >> (32 - mode.0.bits() / mode.1);
+        let level = (0..32 / (mode.0.bits() / mode.1))
+            .fold(0, |all, place| all | last << (mode.0.bits() / mode.1 * place));
+        words.extend(sparse.iter().map(|word| word ^ level));
+        let blocks = pack(mode, &words, u64::MAX);
+        for ahead_of_time in [false, true] {
+            let (got, as_words, as_runs) = taken_as_words(mode, &blocks, ahead_of_time);
+            assert_eq!(got, words, "{mode:?}");
+            assert!(as_words > 0 && as_runs > 0, "{mode:?}: both ways, {as_words} and {as_runs}");
+        }
+    }
+}
+
+#[test]
+fn a_block_read_ahead_that_is_not_as_the_layout_says_gives_nothing() {
+    let mode = (Width::W8, 1);
+    let mut block = pack(mode, &words_with(mode, &vec![(0, 1); 2_000]), u64::MAX)
+        .into_iter()
+        .find(holds_changes)
+        .unwrap();
+    block[254] = (block[254] & !0xFF) | 251;
+    block[255] = crc32(&block[..255]);
+    let mut frames = Vec::new();
+    Framer::new().push(&block_to_bytes(&block), &mut |frame| frames.push(frame));
+    let mut ahead = Ahead::new();
+    ahead.read(&block, mode.0);
+    let mut sequencer = Sequencer::with_start(mode.0, StartRule::FromZero).reading_changes(true);
+    let (mut words, mut refused, mut other) = (Vec::new(), 0, 0);
+    sequencer
+        .frame_ahead(&frames[0], Some(&ahead), &mut words, &mut |item| match item {
+            Item::Refused(PackedError::Malformed(_)) => refused += 1,
+            _ => other += 1,
+        })
+        .unwrap();
+    assert_eq!((words.len(), refused, other), (0, 1, 0));
+    assert_eq!(sequencer.decoder().next_sample(), 0, "the decoder did not move");
 }

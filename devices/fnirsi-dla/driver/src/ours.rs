@@ -914,7 +914,7 @@ pub(crate) mod tests {
         pub(crate) failures: logica_dla_firmware::failure::Recorder,
         reset_keep: u8,
         resets: u32,
-        supply: Vec<bool>,
+        pub(crate) supply: Vec<bool>,
         lines: Vec<Setting>,
         asleep: bool,
         /// The HSPI block: what it was switched on with, the count of the next frame, the

@@ -4,6 +4,8 @@
 import type { ReactNode } from 'react';
 import {
   Button as AriaButton,
+  Tooltip,
+  TooltipTrigger,
   ComboBox,
   Dialog,
   Heading,
@@ -162,16 +164,24 @@ export interface ChipProps {
   children: ReactNode;
   /** The accessible name, when the visible text is too short to say what is toggled. */
   label?: string;
+  /** Said on hover and keyboard focus, for what a mark on the chip means. */
+  tooltip?: string;
   isSelected: boolean;
   onChange: (isSelected: boolean) => void;
 }
 
 /** A small toggle, for one of many things that are on or off (a channel). */
-export function Chip({ children, label, isSelected, onChange }: ChipProps) {
+export function Chip({ children, label, tooltip, isSelected, onChange }: ChipProps) {
+  // the trigger is there with and without a tooltip, so that the chip keeps the focus when one goes
   return (
-    <ToggleButton className="lg-chip" isSelected={isSelected} onChange={onChange} {...(label ? { 'aria-label': label } : {})}>
-      {children}
-    </ToggleButton>
+    <TooltipTrigger delay={400} isDisabled={!tooltip}>
+      <ToggleButton className="lg-chip" isSelected={isSelected} onChange={onChange} {...(label ? { 'aria-label': label } : {})}>
+        {children}
+      </ToggleButton>
+      <Tooltip className="lg-tooltip" offset={6}>
+        {tooltip}
+      </Tooltip>
+    </TooltipTrigger>
   );
 }
 
