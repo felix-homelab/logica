@@ -240,6 +240,9 @@ pub struct Running {
     pub limit: Option<LimitReached>,
     /// A ring capture: how much of the newest part it keeps.
     pub(crate) keep: Option<crate::cmd::devices::CaptureKeep>,
+    /// The view the capture was given when it began, as `(from, to)`. If it still has it when it
+    /// ends, nobody has set one, and it then shows all that is kept.
+    pub(crate) opened: Option<(Sample, Sample)>,
 }
 
 /// The devices back, by id, and how the capture went.
@@ -944,6 +947,7 @@ impl Engine {
             meta.notes.push(Note { level: NoteLevel::Info, message: k.describe() });
         }
         self.add_capture(r.capture.clone(), meta, store, None, false);
+        r.opened = self.captures.get(&r.capture).map(|c| (c.view.from, c.view.to));
         if let (Some(k), Ok(c)) = (&r.keep, self.capture_mut(&r.capture)) {
             let on = k.whole_packets.unwrap_or(false);
             c.whole_packets = Some(crate::starts::WholePackets { on, starts: Vec::new() });
@@ -1192,13 +1196,26 @@ impl Engine {
             Ok(outcome) => {
                 let failed = r.failed.clone();
                 self.end_live(rest, wait, Some(outcome.samples), outcome.stopped, failed, r.limit.clone());
+                self.show_whole(&r.capture, r.opened);
             }
             Err(e) => {
                 let failed = Some(r.failed.clone().unwrap_or(e));
-                self.end_live(rest, wait, None, true, failed, r.limit.clone())
+                self.end_live(rest, wait, None, true, failed, r.limit.clone());
+                self.show_whole(&r.capture, r.opened);
             }
         }
         None
+    }
+
+    /// Shows all that is kept of a capture that ended with the view it was `opened` with: it began
+    /// before there was data to show, or with only the first of it.
+    fn show_whole(&mut self, capture: &str, opened: Option<(Sample, Sample)>) {
+        if let Some(c) = self.captures.get_mut(capture)
+            && opened == Some((c.view.from, c.view.to))
+        {
+            c.view.from = c.store.first_sample();
+            c.view.to = c.store.sample_count();
+        }
     }
 
     /// Ends a capture that began: the store is finished at its end and the state says whether it is

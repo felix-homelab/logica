@@ -65,10 +65,21 @@ export function LiveWaveform({ capture, view, onView }: { capture: CaptureInfo; 
     return () => window.clearInterval(t);
   }, [span, onView]);
 
-  // when the capture ends (this view goes), the window keeps exactly what was shown last
+  // When the capture ends (this view goes), the window keeps what was shown last. A view that was
+  // following ends on the final count: the session read that ended the capture has it, and it can be
+  // well past the last progress heard of, which in a short capture may be none at all.
   const onViewRef = useRef(onView);
   onViewRef.current = onView;
-  useEffect(() => () => onViewRef.current(shownRef.current), []);
+  const followedRef = useRef({ span, known });
+  followedRef.current = { span, known };
+  useEffect(
+    () => () => {
+      const { span, known } = followedRef.current;
+      const ended = useStore.getState().session?.captures.find((c) => c.id === capture.id)?.sampleCount ?? 0;
+      onViewRef.current(span === null ? shownRef.current : { ...shownRef.current, ...following(span, Math.max(known, ended)) });
+    },
+    [capture.id],
+  );
 
   return (
     <>
