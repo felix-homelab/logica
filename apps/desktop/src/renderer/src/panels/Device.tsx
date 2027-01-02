@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { count, hz, rate, time } from '../format.ts';
-import { afterReloadText, beforeReloadText, heldText } from '../heldinputs.ts';
+import { afterReloadText, beforeReloadText, chipName, heldText } from '../heldinputs.ts';
 import { abilityFacts, aboutText, identityFacts, INCAPABLE, incapable, ownFirmware, wentOffText, type Fact } from '../deviceabout.ts';
 import { FirmwareBadge } from '../FirmwareBadge.tsx';
 import { FirmwareOffer } from '../FirmwareOffer.tsx';
@@ -318,7 +318,9 @@ function Held({ device }: { device: DeviceEntry }) {
   return (
     <section className="form" aria-labelledby="dev-held">
       <div className="form__head">
-        <h3 id="dev-held">Held HIGH</h3>
+        <h3 id="dev-held">
+          <span className="held-mark" aria-hidden="true" /> Held HIGH
+        </h3>
       </div>
       <p className="note" role="status">
         {busy ? 'Reloading the FPGA…' : reloaded?.left === held.join() ? reloaded.text : heldText(held, name)}
@@ -519,8 +521,15 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
             {caps.channels.map((ch) => {
               const held = device.heldInputs?.includes(ch) ?? false;
               return (
-                <Chip key={ch} label={`${ch} ${channelLabel(caps, ch)}${held ? ', held HIGH' : ''}`} isSelected={plan.channels.includes(ch)} onChange={(on) => toggle(ch, on)}>
-                  {held ? `${ch} Held HIGH` : ch}
+                <Chip
+                  key={ch}
+                  label={chipName(ch, channelLabel(caps, ch), held)}
+                  {...(held ? { tooltip: `${channelLabel(caps, ch)} held HIGH` } : {})}
+                  isSelected={plan.channels.includes(ch)}
+                  onChange={(on) => toggle(ch, on)}
+                >
+                  {ch}
+                  {held && <span className="held-mark held-mark--corner" aria-hidden="true" />}
                 </Chip>
               );
             })}

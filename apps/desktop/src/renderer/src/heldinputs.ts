@@ -9,6 +9,11 @@ const list = (channels: readonly number[], name: Name): string => {
 
 const are = (n: number): string => (n === 1 ? 'is' : 'are');
 
+/** The accessible name of a channel's button, which has room only for the number and a mark. */
+export function chipName(channel: number, name: string, held: boolean): string {
+  return `${channel} ${name}${held ? ', held HIGH' : ''}`;
+}
+
 export function heldText(held: readonly number[], name: Name): string {
   return `${list(held, name)} ${are(held.length)} held HIGH: the analyser reads HIGH there whatever the wire does, so a HIGH in a capture says nothing. This can happen when a wire is HIGH while the analyser gets its power. Or the signal is above 9 V. Take the wire off or set it LOW first, then reload the FPGA.`;
 }
@@ -17,7 +22,7 @@ export function beforeReloadText(held: readonly number[], name: Name, outputsOn:
   const outputs = outputsOn
     ? 'Reloading switches the PWM outputs off, and they stay off until you switch them on again.'
     : 'Reloading also switches every PWM output off.';
-  return `Take the wire off ${list(held, name)} or set it LOW first: an input whose wire stays HIGH stays held. ${outputs} It takes about 3 seconds.`;
+  return `Take the wire off ${list(held, name)} or set it LOW first: an input whose wire stays HIGH may stay held. ${outputs} It takes about 3 seconds.`;
 }
 
 export function afterReloadText(before: readonly number[], held: readonly number[], name: Name): string {
