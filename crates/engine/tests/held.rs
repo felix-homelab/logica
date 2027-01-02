@@ -214,6 +214,8 @@ fn a_held_input_is_asked_again_after_a_capture_and_an_edge_or_a_low_frees_it_wit
     let (mut e, wires) = engine(Wires { held: vec![1, 2], ..Wires::default() });
     capture(&mut e, &[0, 1], &[]);
     assert_eq!((looks(&wires[0]), listed(&mut e, A)), (2, json!([1, 2])));
+    let session = try_run(&mut e, "session.get", json!({})).unwrap().to_string();
+    assert!(session.contains("Held HIGH: CH1."), "{session}");
     // a channel that is not enabled gives no reason
     capture(&mut e, &[0], &[]);
     assert_eq!(looks(&wires[0]), 2);

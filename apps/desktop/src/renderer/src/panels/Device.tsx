@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, Choice, Confirm, Icon, IconButton, NumberField, Select, Slider, Switch } from '@logica/ui';
 import { count, hz, rate, time } from '../format.ts';
+import { afterReloadText, beforeReloadText, heldText } from '../heldinputs.ts';
 import { abilityFacts, aboutText, identityFacts, INCAPABLE, incapable, ownFirmware, wentOffText, type Fact } from '../deviceabout.ts';
 import { FirmwareBadge } from '../FirmwareBadge.tsx';
 import { FirmwareOffer } from '../FirmwareOffer.tsx';
@@ -297,6 +298,53 @@ function Outputs({ device }: { device: DeviceEntry }) {
   );
 }
 
+/** Inputs the analyser holds HIGH (#449), why that is no signal, and the reload that frees them. */
+function Held({ device }: { device: DeviceEntry }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // what the last reload did, for the inputs that were held before it
+  const [reloaded, setReloaded] = useState<string | null>(null);
+  const held = device.heldInputs ?? [];
+  if (!device.connected || (held.length === 0 && reloaded === null)) return null;
+  const name = (ch: number) => channelLabel(device.capabilities, ch);
+  const reload = async () => {
+    setBusy(true);
+    setReloaded(null);
+    const r = await run('device.reload', { device: device.info.id });
+    if (r) setReloaded(afterReloadText(held, r.held, name));
+    setBusy(false);
+    await refresh();
+  };
+  return (
+    <section className="form" aria-labelledby="dev-held">
+      <div className="form__head">
+        <h3 id="dev-held">Held HIGH</h3>
+      </div>
+      <p className="note" role="status">
+        {busy ? 'Reloading the FPGA…' : (reloaded ?? heldText(held, name))}
+      </p>
+      {held.length > 0 && (
+        <Button size="sm" isDisabled={busy || device.capturing} onPress={() => setConfirm(true)}>
+          Reload the FPGA…
+        </Button>
+      )}
+      <Confirm
+        isOpen={confirm}
+        title="Reload the FPGA?"
+        confirmLabel="Reload"
+        cancelLabel="Not now"
+        onCancel={() => setConfirm(false)}
+        onConfirm={() => {
+          setConfirm(false);
+          void reload();
+        }}
+      >
+        {beforeReloadText(held, name, device.outputs.some((o) => o.enabled))}
+      </Confirm>
+    </section>
+  );
+}
+
 function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] }) {
   const caps: Caps = device.capabilities;
   const [stored, setStored] = useState<Stored>(() => load(device));
@@ -468,13 +516,17 @@ function Setup({ device, others }: { device: DeviceEntry; others: DeviceEntry[] 
             )}
           </div>
           <div className="chips" role="group" aria-labelledby="dev-channels">
-            {caps.channels.map((ch) => (
-              <Chip key={ch} label={`${ch} ${channelLabel(caps, ch)}`} isSelected={plan.channels.includes(ch)} onChange={(on) => toggle(ch, on)}>
-                {ch}
-              </Chip>
-            ))}
+            {caps.channels.map((ch) => {
+              const held = device.heldInputs?.includes(ch) ?? false;
+              return (
+                <Chip key={ch} label={`${ch} ${channelLabel(caps, ch)}${held ? ', held HIGH' : ''}`} isSelected={plan.channels.includes(ch)} onChange={(on) => toggle(ch, on)}>
+                  {held ? `${ch} Held HIGH` : ch}
+                </Chip>
+              );
+            })}
           </div>
         </section>
+        <Held key={`held ${device.info.id}`} device={device} />
         {(caps.triggerLevels ?? 0) > 0 && <Trigger caps={caps} plan={plan} seconds={length.untilStopped ? null : length.seconds} onPlan={setPlan} />}
         {others.length > 0 && (
           <section className="form" aria-labelledby="dev-along">

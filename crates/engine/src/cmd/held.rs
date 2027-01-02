@@ -7,6 +7,7 @@
 //! keeps its supply, so a steady HIGH there is the signal, and an edge or a LOW on a held input
 //! says without a look that it is free.
 
+use logica_core::capture::{Note, NoteLevel};
 use logica_core::store::{CaptureStore, Level};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -146,14 +147,38 @@ pub(crate) fn after_capture(e: &mut Engine, capture: &str, devices: &[String]) {
         };
         if !ask {
             keep(e, &id, known);
-            continue;
+        } else {
+            let looked = d.device.as_mut().map(|dev| dev.held_inputs());
+            read_outputs(d);
+            match looked {
+                Some(Ok(held)) => keep(e, &id, held),
+                Some(Err(_)) if drop_gone(e, &id) => {}
+                _ => keep(e, &id, known),
+            }
         }
-        let looked = d.device.as_mut().map(|dev| dev.held_inputs());
-        read_outputs(d);
-        match looked {
-            Some(Ok(held)) => keep(e, &id, held),
-            Some(Err(_)) if drop_gone(e, &id) => {}
-            _ => keep(e, &id, known),
-        }
+        note(e, capture, &id, &steady);
     }
+}
+
+/// Says in the capture itself which of its steady HIGH channels are held, so that it stands there
+/// for whoever reads it, also once it is saved.
+fn note(e: &mut Engine, capture: &str, device: &str, steady: &[u32]) {
+    let Some(held) = e.devices.get(device).and_then(|d| d.held.as_ref()) else { return };
+    let named: Vec<String> = steady
+        .iter()
+        .filter(|channel| held.contains(channel))
+        .map(|channel| format!("CH{channel}"))
+        .collect();
+    if named.is_empty() {
+        return;
+    }
+    let Some(c) = e.captures.get_mut(capture) else { return };
+    c.meta.notes.push(Note {
+        level: NoteLevel::Warning,
+        message: format!(
+            "Held HIGH: {}. The analyser reads HIGH there whatever the wire does (or the signal is above 9 V), so this is not what was on the wire. Take the wire off or set it LOW, then reload the FPGA.",
+            named.join(", ")
+        ),
+    });
+    e.changed();
 }

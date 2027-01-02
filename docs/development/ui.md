@@ -167,7 +167,10 @@ command exists for agents and the command line too (ADR 0001).
   memory, it shows the longest capture for the channels chosen. A stream that runs until it is
   stopped says for how long only where the device counts the samples and the count ends it
   within a day (the stock DLA protocol at 25 MS/s and up); where the device sets no count it asks
-  for the capture store's ceiling (2^53 samples), not for a day.
+  for the capture store's ceiling (2^53 samples), not for a day. An input the analyser holds HIGH
+  (#449) says "Held HIGH" on its channel, with a section that says why and offers to reload the
+  FPGA: it asks first (wires off or LOW, outputs switch off), looks again and says what is free. A
+  capture whose steady HIGH is such an input has a warning note that says so.
   The window offers no sample rate below 50 MS/s (`MIN_OFFERED_RATE_HZ` in `captureplan.ts`); the
   engine, the command API, MCP and the command line keep every rate. The store cuts each device's
   rates when it reads the session, so the start screen, the panel, "About this analyser" and
