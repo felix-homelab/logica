@@ -83,10 +83,14 @@ impl<L: Link + Send> OurAnalyser<L> {
         Ok(Some(seen.channels.iter().zip(&seen.high).filter(|(_, high)| **high).map(|(c, _)| *c).collect()))
     }
 
+    /// See [`logica_device::Device::can_reload`].
+    pub(super) fn reloads(&self) -> bool {
+        self.board.is_some() && lock(&self.firmware).description().capabilities & CAN_SWITCH_FPGA_SUPPLY != 0
+    }
+
     /// See [`logica_device::Device::reload_fpga`].
     pub(super) fn reload(&mut self) -> Result<(), DeviceError> {
-        let can = lock(&self.firmware).description().capabilities & CAN_SWITCH_FPGA_SUPPLY != 0;
-        if self.board.is_none() || !can {
+        if !self.reloads() {
             return Err(DeviceError::new(
                 "Logica cannot reload this analyser's FPGA. Unplug it and plug it in again.",
             ));
@@ -117,10 +121,10 @@ impl<L: Link + Send> OurAnalyser<L> {
     }
 
     /// Sets the design's threshold without capturing: a start with no credit behind it samples
-    /// nothing.
+    /// nothing. It does not wait for the inputs to follow, which the next capture does.
     fn set_threshold(&mut self, (duty, sign): (u16, bool)) -> Result<(), DeviceError> {
         let setting = InputsSetting { duty, sign, ..self.setting };
-        let settle = self.settling(setting);
+        let unsettled = self.settling(setting).is_some();
         self.threshold_set = None;
         {
             let mut firmware = lock(&self.firmware);
@@ -130,10 +134,7 @@ impl<L: Link + Send> OurAnalyser<L> {
             started.map_err(failed)?;
         }
         self.threshold_set = Some((duty, sign));
-        // the next capture with this setting does not wait
-        if let Some(settle) = settle {
-            (self.pause)(settle);
-        }
+        self.unsettled = unsettled;
         Ok(())
     }
 }

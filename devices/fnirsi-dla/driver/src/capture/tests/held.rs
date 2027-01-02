@@ -82,7 +82,7 @@ fn a_look_that_fails_claims_nothing_and_a_model_without_a_measured_threshold_is_
     let mut device = analyser(&mut bench);
     device.board = None;
     assert_eq!(device.held_inputs().unwrap(), None);
-    assert!(device.reload_fpga().is_err());
+    assert!(!device.can_reload() && device.reload_fpga().is_err());
     drop(device);
     assert_eq!((thresholds(&bench), bench.fake.chip.supply.len()), (vec![], 0));
 }
@@ -91,8 +91,45 @@ fn a_look_that_fails_claims_nothing_and_a_model_without_a_measured_threshold_is_
 fn a_reload_switches_the_supply_off_and_on_and_sets_the_threshold_again() {
     for model in [MODEL_DLA32, MODEL_DLA16] {
         let mut bench = steady(model, 0);
-        of_model(&mut bench, model).reload_fpga().unwrap();
+        let mut device = of_model(&mut bench, model);
+        assert!(device.can_reload());
+        device.reload_fpga().unwrap();
+        drop(device);
         assert_eq!(bench.fake.chip.supply, [false, true]);
         assert_eq!(thresholds(&bench), [(InputsSetting::AT_1V6.duty, InputsSetting::AT_1V6.sign)]);
     }
+}
+
+#[test]
+fn a_look_waits_once_and_the_next_capture_waits_for_the_threshold_set_back() {
+    let mut bench = steady(MODEL_DLA32, 0);
+    let mut device = analyser(&mut bench);
+    device.pause = threshold::wait;
+    threshold::waits();
+    device.held_inputs().unwrap();
+    assert_eq!(threshold::waits().len(), 1, "setting back does not wait");
+    device.configure(&stream_config((0..32).collect(), 1e6, 100)).unwrap();
+    for waits in [1, 0] {
+        device.run(&mut Recorder::default(), &StopSignal::new()).unwrap();
+        assert_eq!(threshold::waits().len(), waits);
+    }
+}
+
+#[test]
+fn a_look_leaves_the_note_about_an_unread_report_to_the_next_capture() {
+    let mut bench = steady(MODEL_DLA32, 0);
+    let mut device = analyser(&mut bench);
+    device.unread_report = Some("made up: no report".into());
+    device.held_inputs().unwrap();
+    device.configure(&stream_config((0..32).collect(), 1e6, 100)).unwrap();
+    let mut sink = Recorder::default();
+    device.run(&mut sink, &StopSignal::new()).unwrap();
+    assert!(sink.notes.iter().any(|note| note == "made up: no report"), "{:?}", sink.notes);
+}
+
+#[test]
+fn a_look_at_a_silent_design_gives_up_after_a_second() {
+    let mut bench = Bench::new(MODEL_DLA32, &[]);
+    let error = analyser(&mut bench).held_inputs().unwrap_err();
+    assert!(error.0.contains("for 1 s"), "{error:?}");
 }

@@ -88,7 +88,7 @@ There is one engine per desktop (ADR 0007). When the app is not running, `logica
   that reads LOW or shows an edge is free without asking. `device.checkInputs` asks on request.
   `device.reload` loads the FPGA's design anew, which frees held inputs whose wires are off or LOW,
   switches every output off, leaves threshold and settings as they were, and asks again. Neither runs
-  during a capture. Reloading writes nothing to flash, so it is no `firmware` command.
+  during a capture. One that fails leaves the list as it was and says so. Reloading writes nothing to flash, so it is no `firmware` command.
 
 ## Repository layout
 
