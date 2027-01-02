@@ -28,6 +28,8 @@ follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and vers
 
 ### Fixed
 
+- Undoing an agent's view change made during a capture shows all of the capture instead of the
+  empty view it began with. `view.set` takes `whole` to ask for that view. (#527)
 - A capture started by a command, as an agent does, opens showing all of it instead of an empty
   view, and a short capture from the Capture button no longer ends showing only its first part or
   nothing. A view that was moved while capturing stays. (#522)
