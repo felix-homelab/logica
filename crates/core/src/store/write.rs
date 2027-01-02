@@ -341,23 +341,26 @@ fn offsets_to_bits(entry: Level, offs: &[u32], upto: u64) -> Box<[u64]> {
     w
 }
 
-/// LOD buckets of `1 << shift` samples from ascending offsets.
+/// LOD buckets of `1 << shift` samples from strictly ascending offsets.
+///
+/// The level at a bucket's first sample is worked out from whether each bucket before it holds an
+/// odd number of edges, not by walking the edges beside the buckets: a branch for each edge cannot
+/// be guessed on a busy signal, and this is the store's largest cost there.
 fn lod_from_offsets(offs: &[u32], entry: Level, shift: u32, buckets: usize) -> (Vec<u16>, Vec<u8>) {
     let mut counts = vec![0u16; buckets];
     let mut levels = vec![0u8; buckets / 8];
+    // for each bucket: bit 0, it holds an odd number of edges; bit 1, one is on its first sample
+    let mut marks = vec![0u8; buckets];
+    let first = (1u32 << shift) - 1;
     for &o in offs {
-        let c = &mut counts[(o >> shift) as usize];
-        *c = c.saturating_add(1);
+        let bucket = (o >> shift) as usize;
+        counts[bucket] = counts[bucket].saturating_add(1);
+        marks[bucket] = (marks[bucket] ^ 1) | (u8::from(o & first == 0) << 1);
     }
-    let mut level = entry;
-    let mut i = 0usize;
-    for (j, slot) in (0..buckets).zip(0u64..) {
-        let start = slot << shift;
-        while i < offs.len() && u64::from(offs[i]) <= start {
-            level = !level;
-            i += 1;
-        }
-        levels[j / 8] |= (level as u8) << (j % 8);
+    let mut level = entry as u8;
+    for (j, mark) in marks.iter().enumerate() {
+        levels[j / 8] |= (level ^ (mark >> 1)) << (j % 8);
+        level ^= mark & 1;
     }
     (counts, levels)
 }
@@ -367,6 +370,19 @@ fn coarse_from(counts: Vec<u16>, levels: Vec<u8>) -> Arc<CoarseLod> {
     c.counts.copy_from_slice(&counts);
     c.start_levels.copy_from_slice(&levels);
     Arc::new(c)
+}
+
+/// The coarse buckets of a chunk's fine ones.
+fn coarse_of(fine: &FineLod) -> (Vec<u16>, Vec<u8>) {
+    let mut counts = vec![0u16; COARSE_BUCKETS];
+    let mut levels = vec![0u8; COARSE_BUCKETS / 8];
+    let per = FINE_BUCKETS / COARSE_BUCKETS;
+    for j in 0..COARSE_BUCKETS {
+        let sum: u32 = fine.counts[j * per..(j + 1) * per].iter().map(|&c| u32::from(c)).sum();
+        counts[j] = u16::try_from(sum).unwrap_or(u16::MAX);
+        levels[j / 8] |= (fine.start_level(j * per) as u8) << (j % 8);
+    }
+    (counts, levels)
 }
 
 /// Builds the summary, payload and fine LOD of completed chunk `chunk` of `len` samples whose
@@ -386,12 +402,16 @@ fn finalise(
             if t == 0 {
                 return (summary, None, None);
             }
-            let (cc, cl) = lod_from_offsets(&offs, entry, COARSE_SHIFT, COARSE_BUCKETS);
-            summary.coarse = Some(coarse_from(cc, cl));
             let fine = (t > FINE_LOD_MIN_TRANSITIONS).then(|| {
                 let (fc, fl) = lod_from_offsets(&offs, entry, FINE_SHIFT, FINE_BUCKETS);
                 FineLod { counts: fc.into_boxed_slice(), start_levels: fl.into_boxed_slice() }
             });
+            // the coarse buckets are the fine ones summed, where those were made
+            let (cc, cl) = match &fine {
+                Some(fine) => coarse_of(fine),
+                None => lod_from_offsets(&offs, entry, COARSE_SHIFT, COARSE_BUCKETS),
+            };
+            summary.coarse = Some(coarse_from(cc, cl));
             summary.kind = ChunkKind::Offsets;
             summary.transitions = t;
             summary.has_fine = fine.is_some();
@@ -413,14 +433,7 @@ fn finalise(
                 fine.start_levels[j / 8] |= u8::from(words[0] & 1 == 1) << (j % 8);
                 total += u64::from(c);
             }
-            let mut cc = vec![0u16; COARSE_BUCKETS];
-            let mut cl = vec![0u8; COARSE_BUCKETS / 8];
-            let per = FINE_BUCKETS / COARSE_BUCKETS;
-            for j in 0..COARSE_BUCKETS {
-                let sum: u32 = fine.counts[j * per..(j + 1) * per].iter().map(|&c| u32::from(c)).sum();
-                cc[j] = u16::try_from(sum).unwrap_or(u16::MAX);
-                cl[j / 8] |= (fine.start_level(j * per) as u8) << (j % 8);
-            }
+            let (cc, cl) = coarse_of(&fine);
             let t = u32::try_from(total).unwrap_or(u32::MAX);
             if t == 0 {
                 return (summary, None, None);
@@ -532,5 +545,29 @@ mod tests {
         assert_eq!(state.push_edge_run(&[25, 24]), 1);
         assert_eq!(state.push_edge_run(&[]), 0);
         assert_eq!(state.level, Level::High, "three edges");
+    }
+
+    #[test]
+    fn lod_buckets_hold_what_walking_the_edges_gives() {
+        for (shift, buckets) in [(COARSE_SHIFT, COARSE_BUCKETS), (FINE_SHIFT, FINE_BUCKETS)] {
+            let size = 1u32 << shift;
+            // edges on, before and after a bucket's first sample, several in one, none in most,
+            // and a bucket with more than a count holds
+            let mut offs = vec![1, size - 1, size, size + 1, 3 * size, 7 * size - 1, 9 * size];
+            offs.extend((11 * size..12 * size).step_by(3));
+            offs.extend(20 * size..21 * size);
+            offs.push((buckets as u32) * size - 1);
+            for entry in [Level::Low, Level::High] {
+                let (counts, levels) = lod_from_offsets(&offs, entry, shift, buckets);
+                for bucket in 0..buckets {
+                    let start = bucket as u32 * size;
+                    let inside = offs.iter().filter(|&&o| o >> shift == bucket as u32).count();
+                    assert_eq!(counts[bucket], u16::try_from(inside).unwrap_or(u16::MAX), "{bucket}");
+                    let before = offs.partition_point(|&o| o <= start);
+                    let level = if before % 2 == 0 { entry } else { !entry };
+                    assert_eq!(levels[bucket / 8] >> (bucket % 8) & 1, level as u8, "{shift} {bucket}");
+                }
+            }
+        }
     }
 }
