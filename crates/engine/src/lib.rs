@@ -16,6 +16,7 @@ pub mod live;
 pub mod math;
 pub mod render;
 pub mod schema;
+mod search;
 pub mod stack;
 pub mod starts;
 pub mod state;
